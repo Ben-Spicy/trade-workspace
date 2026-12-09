@@ -1,0 +1,527 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type {
+  Account,
+  Attachment,
+  DisciplineRule,
+  Ledger,
+  ResearchNote,
+  Review,
+  Settings,
+  Strategy,
+  StrategyVersion,
+  Trade,
+} from '@/domain/types'
+import { EMPTY_SETTINGS } from '@/domain/types'
+import type { CloudConfig, FileLink, LedgerStore } from '@/data/contracts'
+
+let cloudClient: { url: string; key: string; client: SupabaseClient } | null = null
+
+/**
+ * Supabase client for one project. Reuses the same client when the url and key match.
+ * @param config - Project url and publishable key
+ * @returns A client that does not persist a browser session
+ */
+export function clientFor(config: CloudConfig): SupabaseClient {
+  if (cloudClient && cloudClient.url === config.url && cloudClient.key === config.key) return cloudClient.client
+  const client = createClient(config.url, config.key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
+  cloudClient = { url: config.url, key: config.key, client }
+  return client
+}
+
+/**
+ * Client for the project in the environment. Used by Route Handlers.
+ * @returns The shared Supabase client
+ * @throws When either env value is missing
+ */
+export function serverClient(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  if (!url || !key) throw new Error('还没有配置 Supabase 地址和 key')
+  return clientFor({ url, key })
+}
+
+/**
+ * Browser store that talks to Supabase directly. Used when the project is not the one in `.env`.
+ * @param config - Project url and publishable key
+ * @returns The cloud ledger store
+ */
+export function createCloudStore(config: CloudConfig): LedgerStore {
+  const supabase = clientFor(config)
+  return {
+    kind: 'supabase',
+    load: () => loadLedger(supabase),
+    saveSettings: (settings) => saveSettings(supabase, settings),
+    saveAccount: (account) => saveAccount(supabase, account),
+    deleteAccount: (id) => deleteAccount(supabase, id),
+    saveStrategy: (strategy) => saveStrategy(supabase, strategy),
+    deleteStrategy: (id) => deleteStrategy(supabase, id),
+    saveVersion: (version) => saveVersion(supabase, version),
+    saveNote: (note) => saveNote(supabase, note),
+    deleteNote: (id) => deleteNote(supabase, id),
+    saveTrade: (trade) => saveTrade(supabase, trade),
+    deleteTrade: (id) => deleteTrade(supabase, id),
+    saveReview: (review) => saveReview(supabase, review),
+    saveRule: (rule) => saveRule(supabase, rule),
+    deleteRule: (id) => deleteRule(supabase, id),
+    addFiles: (files, link) => uploadFiles(supabase, files, link),
+    deleteAttachment: (attachment) => removeAttachment(supabase, attachment.id),
+    fileUrl: (attachment) => signedFileUrl(supabase, attachment.id),
+    replaceAll: (ledger) => replaceLedger(supabase, ledger),
+  }
+}
+
+/**
+ * Reads every table into one ledger.
+ * @param supabase - Project client
+ * @returns The current ledger
+ * @throws When a select is rejected
+ */
+export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
+  const [accounts, settings, strategies, versions, notes, trades, reviews, attachments, rules] = await Promise.all([
+    supabase.from('accounts').select('*'),
+    supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+    supabase.from('strategies').select('*'),
+    supabase.from('strategy_versions').select('*'),
+    supabase.from('research_notes').select('*'),
+    supabase.from('trades').select('*'),
+    supabase.from('reviews').select('*'),
+    supabase.from('attachments').select('*'),
+    supabase.from('discipline_rules').select('*'),
+  ])
+  const failed = [accounts, settings, strategies, versions, notes, trades, reviews, attachments, rules].find((result) => result.error)
+  if (failed?.error) throw new Error(failed.error.message)
+  return {
+    accounts: (accounts.data ?? []).map(accountFromRow),
+    settings: settings.data ? settingsFromRow(settings.data) : { ...EMPTY_SETTINGS },
+    strategies: (strategies.data ?? []).map(strategyFromRow),
+    versions: (versions.data ?? []).map(versionFromRow),
+    notes: (notes.data ?? []).map(noteFromRow),
+    trades: (trades.data ?? []).map(tradeFromRow),
+    reviews: (reviews.data ?? []).map(reviewFromRow),
+    attachments: (attachments.data ?? []).map(attachmentFromRow),
+    rules: (rules.data ?? []).map(ruleFromRow),
+  }
+}
+
+/** @param supabase - Project client @param settings - Desk settings @throws When the upsert is rejected */
+export async function saveSettings(supabase: SupabaseClient, settings: Settings): Promise<void> {
+  const { error } = await supabase.from('settings').upsert(settingsToRow(settings))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param account - Account to insert or update @throws When the upsert is rejected */
+export async function saveAccount(supabase: SupabaseClient, account: Account): Promise<void> {
+  const { error } = await supabase.from('accounts').upsert(accountToRow(account))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param id - Account id @throws When the delete is rejected */
+export async function deleteAccount(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('accounts').delete().eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param strategy - Strategy to insert or update @throws When the upsert is rejected */
+export async function saveStrategy(supabase: SupabaseClient, strategy: Strategy): Promise<void> {
+  const { error } = await supabase.from('strategies').upsert(strategyToRow(strategy))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param id - Strategy id @throws When the delete is rejected */
+export async function deleteStrategy(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('strategies').delete().eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param version - Strategy version to insert or update @throws When the upsert is rejected */
+export async function saveVersion(supabase: SupabaseClient, version: StrategyVersion): Promise<void> {
+  const { error } = await supabase.from('strategy_versions').upsert(versionToRow(version))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param note - Research note to insert or update @throws When the upsert is rejected */
+export async function saveNote(supabase: SupabaseClient, note: ResearchNote): Promise<void> {
+  const { error } = await supabase.from('research_notes').upsert(noteToRow(note))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param id - Note id @throws When the delete is rejected */
+export async function deleteNote(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('research_notes').delete().eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param trade - Trade to insert or update @throws When the upsert is rejected */
+export async function saveTrade(supabase: SupabaseClient, trade: Trade): Promise<void> {
+  const { error } = await supabase.from('trades').upsert(tradeToRow(trade))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param id - Trade id @throws When the delete is rejected */
+export async function deleteTrade(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('trades').delete().eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param review - Review to insert or update @throws When the upsert is rejected */
+export async function saveReview(supabase: SupabaseClient, review: Review): Promise<void> {
+  const { error } = await supabase.from('reviews').upsert(reviewToRow(review))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param rule - Discipline rule to insert or update @throws When the upsert is rejected */
+export async function saveRule(supabase: SupabaseClient, rule: DisciplineRule): Promise<void> {
+  const { error } = await supabase.from('discipline_rules').upsert(ruleToRow(rule))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param id - Rule id @throws When the delete is rejected */
+export async function deleteRule(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('discipline_rules').delete().eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/**
+ * Uploads files into the trade-files bucket and records each one.
+ * @param supabase - Project client
+ * @param files - Browser or request files
+ * @param link - Trade or strategy the files belong to
+ * @returns The rows that were inserted
+ * @throws When an upload or insert is rejected
+ */
+export async function uploadFiles(supabase: SupabaseClient, files: File[], link: FileLink): Promise<Attachment[]> {
+  const created: Attachment[] = []
+  for (const file of files) {
+    const path = `${crypto.randomUUID()}-${file.name.replace(/[^\w.\-]+/g, '_')}`
+    const uploaded = await supabase.storage.from('trade-files').upload(path, file, { contentType: file.type })
+    if (uploaded.error) throw new Error(uploaded.error.message)
+    const attachment: Attachment = {
+      id: crypto.randomUUID(),
+      tradeId: link.tradeId ?? null,
+      strategyId: link.strategyId ?? null,
+      storagePath: path,
+      fileName: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      createdAt: new Date().toISOString(),
+    }
+    const { error } = await supabase.from('attachments').insert(attachmentToRow(attachment))
+    if (error) throw new Error(error.message)
+    created.push(attachment)
+  }
+  return created
+}
+
+/**
+ * Removes a file from storage and the attachments table.
+ * @param supabase - Project client
+ * @param id - Attachment id
+ * @throws When the row is missing or a delete is rejected
+ */
+export async function removeAttachment(supabase: SupabaseClient, id: string): Promise<void> {
+  const { data, error } = await supabase.from('attachments').select('*').eq('id', id).maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!data) throw new Error('找不到这个文件')
+  const attachment = attachmentFromRow(data)
+  const removed = await supabase.storage.from('trade-files').remove([attachment.storagePath])
+  if (removed.error) throw new Error(removed.error.message)
+  const deleted = await supabase.from('attachments').delete().eq('id', id)
+  if (deleted.error) throw new Error(deleted.error.message)
+}
+
+/**
+ * Short-lived URL for one stored file.
+ * @param supabase - Project client
+ * @param id - Attachment id
+ * @returns A signed URL, or null when the file is missing
+ * @throws When the lookup is rejected
+ */
+export async function signedFileUrl(supabase: SupabaseClient, id: string): Promise<string | null> {
+  const { data, error } = await supabase.from('attachments').select('*').eq('id', id).maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!data) return null
+  const attachment = attachmentFromRow(data)
+  const signed = await supabase.storage.from('trade-files').createSignedUrl(attachment.storagePath, 60 * 60)
+  if (signed.error) return null
+  return signed.data.signedUrl
+}
+
+/**
+ * Replaces the cloud ledger with the given book. Settings are upserted last.
+ * @param supabase - Project client
+ * @param ledger - The book to write
+ * @throws When a delete or insert is rejected
+ */
+export async function replaceLedger(supabase: SupabaseClient, ledger: Ledger): Promise<void> {
+  const tables = ['attachments', 'reviews', 'trades', 'research_notes', 'strategy_versions', 'discipline_rules', 'strategies', 'accounts'] as const
+  for (const table of tables) {
+    const { error } = await supabase.from(table).delete().neq('id', '00000000-0000-0000-0000-000000000000')
+    if (error) throw new Error(error.message)
+  }
+  await insertRows(supabase, 'accounts', ledger.accounts.map(accountToRow))
+  await insertRows(supabase, 'strategies', ledger.strategies.map(strategyToRow))
+  await insertRows(supabase, 'strategy_versions', ledger.versions.map(versionToRow))
+  await insertRows(supabase, 'research_notes', ledger.notes.map(noteToRow))
+  await insertRows(supabase, 'discipline_rules', ledger.rules.map(ruleToRow))
+  await insertRows(supabase, 'trades', ledger.trades.map(tradeToRow))
+  await insertRows(supabase, 'reviews', ledger.reviews.map(reviewToRow))
+  await insertRows(supabase, 'attachments', ledger.attachments.map(attachmentToRow))
+  await saveSettings(supabase, ledger.settings)
+}
+
+async function insertRows(supabase: SupabaseClient, table: string, rows: Record<string, unknown>[]): Promise<void> {
+  if (rows.length === 0) return
+  const { error } = await supabase.from(table).insert(rows)
+  if (error) throw new Error(error.message)
+}
+
+function num(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function accountFromRow(row: Record<string, unknown>): Account {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    venue: String(row.venue ?? ''),
+    baseCurrency: String(row.base_currency ?? 'USD'),
+    startingEquity: num(row.starting_equity),
+  }
+}
+
+function accountToRow(account: Account): Record<string, unknown> {
+  return {
+    id: account.id,
+    name: account.name,
+    venue: account.venue,
+    base_currency: account.baseCurrency,
+    starting_equity: account.startingEquity,
+  }
+}
+
+function settingsFromRow(row: Record<string, unknown>): Settings {
+  return {
+    traderName: String(row.trader_name ?? ''),
+    timezone: String(row.timezone ?? 'Asia/Shanghai'),
+    riskCapPct: num(row.risk_cap_pct) || 0.5,
+    defaultAccountId: row.default_account_id ? String(row.default_account_id) : null,
+  }
+}
+
+function settingsToRow(settings: Settings): Record<string, unknown> {
+  return {
+    id: 1,
+    trader_name: settings.traderName,
+    timezone: settings.timezone,
+    risk_cap_pct: settings.riskCapPct,
+    default_account_id: settings.defaultAccountId,
+    updated_at: new Date().toISOString(),
+  }
+}
+
+function strategyFromRow(row: Record<string, unknown>): Strategy {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    status: row.status as Strategy['status'],
+    summary: String(row.summary ?? ''),
+    marketNote: String(row.market_note ?? ''),
+    currentVersion: String(row.current_version ?? 'v1.0'),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+function strategyToRow(strategy: Strategy): Record<string, unknown> {
+  return {
+    id: strategy.id,
+    name: strategy.name,
+    status: strategy.status,
+    summary: strategy.summary,
+    market_note: strategy.marketNote,
+    current_version: strategy.currentVersion,
+    created_at: strategy.createdAt,
+    updated_at: strategy.updatedAt,
+  }
+}
+
+function versionFromRow(row: Record<string, unknown>): StrategyVersion {
+  const rules = Array.isArray(row.rules) ? row.rules : []
+  return {
+    id: String(row.id),
+    strategyId: String(row.strategy_id),
+    versionLabel: String(row.version_label),
+    changeNote: String(row.change_note ?? ''),
+    rules: rules.map((rule) => {
+      const item = rule as { title?: string; body?: string }
+      return { title: String(item.title ?? ''), body: String(item.body ?? '') }
+    }),
+    createdAt: String(row.created_at),
+  }
+}
+
+function versionToRow(version: StrategyVersion): Record<string, unknown> {
+  return {
+    id: version.id,
+    strategy_id: version.strategyId,
+    version_label: version.versionLabel,
+    change_note: version.changeNote,
+    rules: version.rules,
+    created_at: version.createdAt,
+  }
+}
+
+function noteFromRow(row: Record<string, unknown>): ResearchNote {
+  return {
+    id: String(row.id),
+    strategyId: String(row.strategy_id),
+    title: String(row.title ?? ''),
+    body: String(row.body ?? ''),
+    createdAt: String(row.created_at),
+  }
+}
+
+function noteToRow(note: ResearchNote): Record<string, unknown> {
+  return {
+    id: note.id,
+    strategy_id: note.strategyId,
+    title: note.title,
+    body: note.body,
+    created_at: note.createdAt,
+  }
+}
+
+function tradeFromRow(row: Record<string, unknown>): Trade {
+  return {
+    id: String(row.id),
+    accountId: String(row.account_id),
+    strategyId: row.strategy_id ? String(row.strategy_id) : null,
+    versionLabel: String(row.version_label ?? ''),
+    symbol: String(row.symbol),
+    venueLabel: String(row.venue_label ?? ''),
+    direction: row.direction === 'short' ? 'short' : 'long',
+    status: row.status === 'open' ? 'open' : 'closed',
+    timeframe: String(row.timeframe ?? ''),
+    entryAt: String(row.entry_at),
+    exitAt: row.exit_at ? String(row.exit_at) : null,
+    entryPrice: num(row.entry_price),
+    exitPrice: row.exit_price == null || row.exit_price === '' ? null : num(row.exit_price),
+    entryNotional: row.entry_notional == null || row.entry_notional === '' ? null : num(row.entry_notional),
+    takeProfit: row.take_profit == null || row.take_profit === '' ? null : num(row.take_profit),
+    quantity: num(row.quantity),
+    quantityUnit: String(row.quantity_unit ?? ''),
+    quoteCurrency: String(row.quote_currency ?? 'USDT'),
+    initialStop: num(row.initial_stop),
+    fees: num(row.fees),
+    slippage: num(row.slippage),
+    execution: (row.execution as Trade['execution']) ?? 'as_planned',
+    factNote: String(row.fact_note ?? ''),
+    decisionNote: String(row.decision_note ?? ''),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+function tradeToRow(trade: Trade): Record<string, unknown> {
+  return {
+    id: trade.id,
+    account_id: trade.accountId,
+    strategy_id: trade.strategyId,
+    version_label: trade.versionLabel,
+    symbol: trade.symbol,
+    venue_label: trade.venueLabel,
+    direction: trade.direction,
+    status: trade.status,
+    timeframe: trade.timeframe,
+    entry_at: trade.entryAt,
+    exit_at: trade.exitAt,
+    entry_price: trade.entryPrice,
+    exit_price: trade.exitPrice,
+    entry_notional: trade.entryNotional,
+    take_profit: trade.takeProfit,
+    quantity: trade.quantity,
+    quantity_unit: trade.quantityUnit,
+    quote_currency: trade.quoteCurrency,
+    initial_stop: trade.initialStop,
+    fees: trade.fees,
+    slippage: trade.slippage,
+    execution: trade.execution,
+    fact_note: trade.factNote,
+    decision_note: trade.decisionNote,
+    created_at: trade.createdAt,
+    updated_at: trade.updatedAt,
+  }
+}
+
+function reviewFromRow(row: Record<string, unknown>): Review {
+  return {
+    id: String(row.id),
+    tradeId: String(row.trade_id),
+    facts: String(row.facts ?? ''),
+    decision: String(row.decision ?? ''),
+    lesson: String(row.lesson ?? ''),
+    nextAction: String(row.next_action ?? ''),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+function reviewToRow(review: Review): Record<string, unknown> {
+  return {
+    id: review.id,
+    trade_id: review.tradeId,
+    facts: review.facts,
+    decision: review.decision,
+    lesson: review.lesson,
+    next_action: review.nextAction,
+    created_at: review.createdAt,
+    updated_at: review.updatedAt,
+  }
+}
+
+function attachmentFromRow(row: Record<string, unknown>): Attachment {
+  return {
+    id: String(row.id),
+    tradeId: row.trade_id ? String(row.trade_id) : null,
+    strategyId: row.strategy_id ? String(row.strategy_id) : null,
+    storagePath: String(row.storage_path),
+    fileName: String(row.file_name),
+    mimeType: String(row.mime_type ?? ''),
+    sizeBytes: num(row.size_bytes),
+    createdAt: String(row.created_at),
+  }
+}
+
+function attachmentToRow(attachment: Attachment): Record<string, unknown> {
+  return {
+    id: attachment.id,
+    trade_id: attachment.tradeId,
+    strategy_id: attachment.strategyId,
+    storage_path: attachment.storagePath,
+    file_name: attachment.fileName,
+    mime_type: attachment.mimeType,
+    size_bytes: attachment.sizeBytes,
+    created_at: attachment.createdAt,
+  }
+}
+
+function ruleFromRow(row: Record<string, unknown>): DisciplineRule {
+  return {
+    id: String(row.id),
+    body: String(row.body),
+    sortOrder: num(row.sort_order),
+    active: Boolean(row.active),
+  }
+}
+
+function ruleToRow(rule: DisciplineRule): Record<string, unknown> {
+  return {
+    id: rule.id,
+    body: rule.body,
+    sort_order: rule.sortOrder,
+    active: rule.active,
+  }
+}
