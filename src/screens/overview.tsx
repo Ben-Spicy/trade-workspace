@@ -73,7 +73,7 @@ export function OverviewPage() {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>这个范围里还没有已平仓的成交</EmptyTitle>
-            <EmptyDescription>记一笔完整交易后，这里会计算净盈亏、回撤和纪律执行率。</EmptyDescription>
+            <EmptyDescription>{outsideRangeNote(ledger.trades, range, strategyId, ledger.settings.timezone) ?? '记一笔完整交易后，这里会计算净盈亏、回撤和纪律执行率。'}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -109,6 +109,28 @@ export function OverviewPage() {
       )}
     </>
   )
+}
+
+/**
+ * Explains an empty overview when a close exists but its exit sits outside the selected window.
+ * @param trades - Every trade in the ledger.
+ * @param range - The selected window, if one is available.
+ * @param strategyId - `all` or one strategy id.
+ * @param zone - Zone used to print the exit time.
+ * @returns A sentence naming the nearest outside close, or null when nothing is closed.
+ */
+function outsideRangeNote(trades: Trade[], range: { start: number; end: number } | undefined, strategyId: string, zone: string): string | null {
+  if (!range) return null
+  const outside = trades
+    .filter((trade) => trade.status === 'closed' && trade.exitAt && (strategyId === 'all' || trade.strategyId === strategyId))
+    .filter((trade) => {
+      const at = new Date(trade.exitAt ?? 0).getTime()
+      return at < range.start || at > range.end
+    })
+    .sort((a, b) => Date.parse(a.exitAt ?? '') - Date.parse(b.exitAt ?? ''))
+  const next = outside[0]
+  if (!next?.exitAt) return null
+  return `${next.symbol} 的出场时间是 ${formatStamp(next.exitAt, zone)}，不在这个时间范围内。`
 }
 
 function windowCurve(trades: Trade[], starting: number, range: { start: number; end: number } | undefined) {

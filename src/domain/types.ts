@@ -71,10 +71,16 @@ export interface Trade {
   exitAt: string | null
   entryPrice: number
   exitPrice: number | null
-  /** Quote notional at entry, such as 100 USDT. Quantity is derived from this and the entry price. */
+  /** Margin put in at entry, such as 100 USDT. Position size is this amount times leverage, divided by the entry price. */
   entryNotional: number | null
+  /** Leverage multiple. Null on rows recorded before this field existed. */
+  leverage: number | null
   /** Planned take-profit price. Null on older rows recorded before this field existed. */
   takeProfit: number | null
+  /** The strategy take-profit line this price is planned against. Empty when the strategy has none. */
+  takeProfitRule: string
+  /** The strategy stop line this stop price is planned against. Empty when the strategy has none. */
+  stopRule: string
   quantity: number
   quantityUnit: string
   quoteCurrency: string
@@ -142,7 +148,10 @@ export interface TradeDraft {
   entryPrice: string
   exitPrice: string
   entryNotional: string
+  leverage: string
   takeProfit: string
+  takeProfitRule: string
+  stopRule: string
   quantity: string
   quantityUnit: string
   quoteCurrency: string

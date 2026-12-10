@@ -65,17 +65,49 @@ export interface PresetRange {
   end: number
 }
 
-/** Ranges are computed from a fixed "now" so the overview does not shift during a session render. */
+/**
+ * Overview windows in the trader's zone.
+ * Each window runs through the end of its period, so a close dated later today or tomorrow
+ * is not dropped just because the clock has not reached that minute yet.
+ * @param now - The instant the page opened.
+ * @param timeZone - IANA zone, default Asia/Shanghai.
+ * @returns The last 30 days through tomorrow, this month, and this year.
+ */
 export function presetRanges(now = new Date(), timeZone = SHANGHAI): PresetRange[] {
-  const end = now.getTime()
   const wall = instantToWall(now.toISOString(), timeZone)
   const [date] = wall.split('T')
-  const [year, month] = date.split('-').map(Number)
+  const [year, month, day] = date.split('-').map(Number)
+  const tomorrow = shiftWallDate(year, month, day, 1)
+  const endSoon = endOfWallDay(tomorrow.year, tomorrow.month, tomorrow.day, timeZone)
   return [
-    { id: '30d', label: '近 30 天', start: end - 30 * 24 * 60 * 60 * 1000, end },
-    { id: 'month', label: '本月', start: new Date(wallToInstant(`${year}-${String(month).padStart(2, '0')}-01T00:00`, timeZone)).getTime(), end },
-    { id: 'year', label: '今年', start: new Date(wallToInstant(`${year}-01-01T00:00`, timeZone)).getTime(), end },
+    { id: '30d', label: '近 30 天', start: endSoon - 30 * 24 * 60 * 60 * 1000, end: endSoon },
+    { id: 'month', label: '本月', start: startOfWallDay(year, month, 1, timeZone), end: endOfWallMonth(year, month, timeZone) },
+    { id: 'year', label: '今年', start: startOfWallDay(year, 1, 1, timeZone), end: endOfWallMonth(year, 12, timeZone) },
   ]
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function shiftWallDate(year: number, month: number, day: number, days: number) {
+  const shifted = new Date(Date.UTC(year, month - 1, day + days))
+  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() }
+}
+
+function startOfWallDay(year: number, month: number, day: number, timeZone: string): number {
+  return new Date(wallToInstant(`${year}-${pad(month)}-${pad(day)}T00:00`, timeZone)).getTime()
+}
+
+/** Last millisecond of a wall-clock day. */
+function endOfWallDay(year: number, month: number, day: number, timeZone: string): number {
+  const next = shiftWallDate(year, month, day, 1)
+  return startOfWallDay(next.year, next.month, next.day, timeZone) - 1
+}
+
+function endOfWallMonth(year: number, month: number, timeZone: string): number {
+  const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 }
+  return startOfWallDay(next.year, next.month, 1, timeZone) - 1
 }
 
 function zoneOffsetMs(instant: Date, timeZone: string): number {

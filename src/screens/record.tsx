@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Save, SquarePen, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TradeForm } from '@/components/trade-form'
 import { ConfirmDialog, DeskLoading, EmptyCard, PageHead } from '@/components/shell'
@@ -18,6 +18,7 @@ export function RecordPage() {
   const desk = useDesk()
   const [confirming, setConfirming] = useState(false)
   const initial = id ? desk.ledger.trades.find((trade) => trade.id === id) : undefined
+  const canRecord = desk.ledger.accounts.length > 0 && desk.ledger.strategies.length > 0
   if (!desk.ready) return <DeskLoading />
   if (id && !initial) {
     return (
@@ -32,22 +33,32 @@ export function RecordPage() {
     <>
       <PageHead
         title={initial ? '修改交易' : '记录交易'}
-        actions={<Button variant="outline" asChild><Link href="/trades"><ArrowLeft aria-hidden="true" />返回</Link></Button>}
+        actions={
+          <>
+            {canRecord ? (
+              <Button type="submit" form="trade-record" disabled={desk.pending}>
+                {desk.pending ? null : initial ? <SquarePen aria-hidden="true" /> : <Save aria-hidden="true" />}
+                {desk.pending ? '正在写入…' : initial ? '修改' : '保存'}
+              </Button>
+            ) : null}
+            {initial ? (
+              <Button type="button" variant="destructive" disabled={desk.pending} onClick={() => setConfirming(true)}>
+                <Trash2 aria-hidden="true" />
+                删除
+              </Button>
+            ) : null}
+            <Button variant="outline" asChild><Link href="/trades"><ArrowLeft aria-hidden="true" />返回</Link></Button>
+          </>
+        }
       />
       <TradeForm
         ledger={desk.ledger}
         initial={initial}
-        pending={desk.pending}
         onSubmit={async (trade: Trade, files: File[]) => {
           await desk.saveTrade(trade, files)
           router.push('/trades')
         }}
       />
-      {initial ? (
-        <p className="mt-4">
-          <Button variant="destructive" onClick={() => setConfirming(true)}>删除这笔交易</Button>
-        </p>
-      ) : null}
       {confirming && initial ? (
         <ConfirmDialog
           title="删除这笔交易？"

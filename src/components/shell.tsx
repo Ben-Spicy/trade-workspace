@@ -15,7 +15,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
@@ -48,7 +47,7 @@ const LINKS = [
  * @param props.userName - Signed-in name shown above the sign-out control
  */
 export function Shell({ children, userName }: { children: ReactNode; userName: string }) {
-  const { notice, dismissNotice, source } = useDesk()
+  const { notice, dismissNotice } = useDesk()
 
   return (
     <SidebarProvider>
@@ -66,7 +65,6 @@ export function Shell({ children, userName }: { children: ReactNode; userName: s
           <form action="/api/auth/sign-out" method="post">
             <Button type="submit" variant="outline" size="sm" className="w-full">退出</Button>
           </form>
-          <Badge variant="secondary">{source === 'supabase' ? 'Supabase' : '本机账本'}</Badge>
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
@@ -229,7 +227,7 @@ export function ConfirmDialog({
           <AlertDialogDescription>{body}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogCancel autoFocus>取消</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => { confirmed.current = true }}>
             {confirmLabel}
           </AlertDialogAction>

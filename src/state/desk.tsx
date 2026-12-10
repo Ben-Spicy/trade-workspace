@@ -34,13 +34,14 @@ interface DeskApi {
   saveVersion: (version: StrategyVersion) => Promise<void>
   saveNote: (note: ResearchNote) => Promise<void>
   deleteNote: (id: string) => Promise<void>
-  saveTrade: (trade: Trade, files?: File[]) => Promise<void>
+  saveTrade: (trade: Trade, files?: File[], done?: string) => Promise<void>
   saveTrades: (trades: Trade[]) => Promise<void>
   deleteTrade: (id: string) => Promise<void>
   saveReview: (review: Review) => Promise<void>
   saveRule: (rule: DisciplineRule) => Promise<void>
   deleteRule: (id: string) => Promise<void>
   deleteAttachment: (id: string) => Promise<void>
+  fileUrl: (id: string) => Promise<string | null>
 }
 
 const DeskContext = createContext<DeskApi | null>(null)
@@ -169,10 +170,10 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       saveVersion: (version) => run(() => storeRef.current.saveVersion(version)),
       saveNote: (note) => run(() => storeRef.current.saveNote(note), '已记下'),
       deleteNote: (id) => run(() => storeRef.current.deleteNote(id)),
-      saveTrade: (trade, files) => run(async () => {
+      saveTrade: (trade, files, done = '交易已记入') => run(async () => {
         await storeRef.current.saveTrade(trade)
         if (files && files.length > 0) await storeRef.current.addFiles(files, { tradeId: trade.id })
-      }, '交易已记入'),
+      }, done),
       saveTrades: (trades) => run(async () => {
         for (const trade of trades) await storeRef.current.saveTrade(trade)
       }, `已导入 ${trades.length} 笔`),
@@ -185,6 +186,11 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         if (!file) return
         await storeRef.current.deleteAttachment(file)
       }, '已移除文件'),
+      fileUrl: async (id) => {
+        const file = ledger.attachments.find((item) => item.id === id)
+        if (!file) return null
+        return storeRef.current.fileUrl(file)
+      },
     }
   }, [ledger, notice, pending, ready, source])
 
