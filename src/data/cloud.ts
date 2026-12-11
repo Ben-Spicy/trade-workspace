@@ -3,6 +3,7 @@ import type {
   Account,
   Attachment,
   DisciplineRule,
+  Insight,
   Ledger,
   ResearchNote,
   Review,
@@ -65,6 +66,8 @@ export function createCloudStore(config: CloudConfig): LedgerStore {
     saveReview: (review) => saveReview(supabase, review),
     saveRule: (rule) => saveRule(supabase, rule),
     deleteRule: (id) => deleteRule(supabase, id),
+    saveInsight: (insight) => saveInsight(supabase, insight),
+    deleteInsight: (id) => deleteInsight(supabase, id),
     addFiles: (files, link) => uploadFiles(supabase, files, link),
     deleteAttachment: (attachment) => removeAttachment(supabase, attachment.id),
     fileUrl: (attachment) => signedFileUrl(supabase, attachment.id),
@@ -79,7 +82,7 @@ export function createCloudStore(config: CloudConfig): LedgerStore {
  * @throws When a select is rejected
  */
 export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
-  const [accounts, settings, strategies, versions, notes, trades, reviews, attachments, rules] = await Promise.all([
+  const [accounts, settings, strategies, versions, notes, trades, reviews, attachments, rules, insights] = await Promise.all([
     supabase.from('accounts').select('*'),
     supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
     supabase.from('strategies').select('*'),
@@ -89,6 +92,7 @@ export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
     supabase.from('reviews').select('*'),
     supabase.from('attachments').select('*'),
     supabase.from('discipline_rules').select('*'),
+    supabase.from('insights').select('*'),
   ])
   const failed = [accounts, settings, strategies, versions, notes, trades, reviews, attachments, rules].find((result) => result.error)
   if (failed?.error) throw new Error(failed.error.message)
@@ -102,6 +106,7 @@ export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
     reviews: (reviews.data ?? []).map(reviewFromRow),
     attachments: (attachments.data ?? []).map(attachmentFromRow),
     rules: (rules.data ?? []).map(ruleFromRow),
+    insights: insights.error ? [] : (insights.data ?? []).map(insightFromRow),
   }
 }
 
@@ -183,6 +188,18 @@ export async function deleteRule(supabase: SupabaseClient, id: string): Promise<
   if (error) throw new Error(error.message)
 }
 
+/** @param supabase - Project client @param insight - Reflection to insert or update @throws When the upsert is rejected */
+export async function saveInsight(supabase: SupabaseClient, insight: Insight): Promise<void> {
+  const { error } = await supabase.from('insights').upsert(insightToRow(insight))
+  if (error) throw new Error(error.message)
+}
+
+/** @param supabase - Project client @param id - Reflection id @throws When the delete is rejected */
+export async function deleteInsight(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from('insights').delete().eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
 /**
  * Uploads files into the trade-files bucket and records each one.
  * @param supabase - Project client
@@ -255,7 +272,7 @@ export async function signedFileUrl(supabase: SupabaseClient, id: string): Promi
  * @throws When a delete or insert is rejected
  */
 export async function replaceLedger(supabase: SupabaseClient, ledger: Ledger): Promise<void> {
-  const tables = ['attachments', 'reviews', 'trades', 'research_notes', 'strategy_versions', 'discipline_rules', 'strategies', 'accounts'] as const
+  const tables = ['attachments', 'reviews', 'trades', 'research_notes', 'strategy_versions', 'discipline_rules', 'insights', 'strategies', 'accounts'] as const
   for (const table of tables) {
     const { error } = await supabase.from(table).delete().neq('id', '00000000-0000-0000-0000-000000000000')
     if (error) throw new Error(error.message)
@@ -265,6 +282,7 @@ export async function replaceLedger(supabase: SupabaseClient, ledger: Ledger): P
   await insertRows(supabase, 'strategy_versions', ledger.versions.map(versionToRow))
   await insertRows(supabase, 'research_notes', ledger.notes.map(noteToRow))
   await insertRows(supabase, 'discipline_rules', ledger.rules.map(ruleToRow))
+  await insertRows(supabase, 'insights', ledger.insights.map(insightToRow))
   await insertRows(supabase, 'trades', ledger.trades.map(tradeToRow))
   await insertRows(supabase, 'reviews', ledger.reviews.map(reviewToRow))
   await insertRows(supabase, 'attachments', ledger.attachments.map(attachmentToRow))
@@ -520,6 +538,31 @@ function ruleFromRow(row: Record<string, unknown>): DisciplineRule {
     body: String(row.body),
     sortOrder: num(row.sort_order),
     active: Boolean(row.active),
+  }
+}
+
+function insightFromRow(row: Record<string, unknown>): Insight {
+  const items = Array.isArray(row.items) ? row.items.map((item) => String(item)).filter((item) => item.trim().length > 0) : []
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    kind: row.kind === 'text' ? 'text' : 'list',
+    items,
+    body: String(row.body ?? ''),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+function insightToRow(insight: Insight): Record<string, unknown> {
+  return {
+    id: insight.id,
+    name: insight.name,
+    kind: insight.kind,
+    items: insight.items,
+    body: insight.body,
+    created_at: insight.createdAt,
+    updated_at: insight.updatedAt,
   }
 }
 

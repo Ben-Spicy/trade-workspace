@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { buildSampleLedger } from '@/domain/sample'
-import type { Account, DisciplineRule, Ledger, ResearchNote, Review, Settings, Strategy, StrategyVersion, Trade } from '@/domain/types'
+import type { Account, DisciplineRule, Insight, Ledger, ResearchNote, Review, Settings, Strategy, StrategyVersion, Trade } from '@/domain/types'
 import { createApiStore, isEnvProject } from '@/data/api-store'
 import {
   createCloudStore,
@@ -40,6 +40,8 @@ interface DeskApi {
   saveReview: (review: Review) => Promise<void>
   saveRule: (rule: DisciplineRule) => Promise<void>
   deleteRule: (id: string) => Promise<void>
+  saveInsight: (insight: Insight) => Promise<void>
+  deleteInsight: (id: string) => Promise<void>
   deleteAttachment: (id: string) => Promise<void>
   fileUrl: (id: string) => Promise<string | null>
 }
@@ -181,6 +183,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       saveReview: (review) => run(() => storeRef.current.saveReview(review), '复盘已保存'),
       saveRule: (rule) => run(() => storeRef.current.saveRule(rule), '已保存纪律'),
       deleteRule: (id) => run(() => storeRef.current.deleteRule(id)),
+      saveInsight: (insight) => run(() => storeRef.current.saveInsight(insight), '已保存'),
+      deleteInsight: (id) => run(() => storeRef.current.deleteInsight(id), '已删除'),
       deleteAttachment: (id) => run(async () => {
         const file = storeRef.current && ledger.attachments.find((item) => item.id === id)
         if (!file) return

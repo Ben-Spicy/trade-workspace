@@ -257,14 +257,15 @@ function TradeNote({ trade, pending, onSave }: { trade: Trade; pending: boolean;
     <>
       <Button
         type="button"
-        variant="link"
-        className="h-auto px-0"
+        variant="ghost"
+        size="icon-sm"
+        aria-label="有备注"
         onClick={() => {
           setDraft(trade.factNote)
           setOpen(true)
         }}
       >
-        有备注
+        <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md" aria-describedby={undefined}>

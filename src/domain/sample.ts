@@ -71,6 +71,7 @@ export function buildSampleLedger(now = '2026-12-08T08:00:00.000Z'): Ledger {
     reviews,
     attachments: [],
     rules,
+    insights: [],
   }
 }
 

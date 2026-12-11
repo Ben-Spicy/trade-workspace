@@ -56,6 +56,7 @@ export function emptyLedger(): Ledger {
     reviews: [],
     attachments: [],
     rules: [],
+    insights: [],
   }
 }
 
@@ -98,6 +99,8 @@ export function createLocalStore(): LedgerStore {
     saveReview: async (review) => updateLocal((ledger) => ({ ...ledger, reviews: upsert(ledger.reviews, review) })),
     saveRule: async (rule) => updateLocal((ledger) => ({ ...ledger, rules: upsert(ledger.rules, rule) })),
     deleteRule: async (id) => updateLocal((ledger) => ({ ...ledger, rules: ledger.rules.filter((rule) => rule.id !== id) })),
+    saveInsight: async (insight) => updateLocal((ledger) => ({ ...ledger, insights: upsert(ledger.insights, insight) })),
+    deleteInsight: async (id) => updateLocal((ledger) => ({ ...ledger, insights: ledger.insights.filter((insight) => insight.id !== id) })),
     addFiles: async (files, link) => {
       const created: Attachment[] = []
       for (const file of files) {

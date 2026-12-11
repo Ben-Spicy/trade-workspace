@@ -2,6 +2,7 @@ import type {
   Account,
   Attachment,
   DisciplineRule,
+  Insight,
   Ledger,
   ResearchNote,
   Review,
@@ -38,6 +39,8 @@ export interface LedgerStore {
   saveReview(review: Review): Promise<void>
   saveRule(rule: DisciplineRule): Promise<void>
   deleteRule(id: string): Promise<void>
+  saveInsight(insight: Insight): Promise<void>
+  deleteInsight(id: string): Promise<void>
   addFiles(files: File[], link: FileLink): Promise<Attachment[]>
   deleteAttachment(attachment: Attachment): Promise<void>
   fileUrl(attachment: Attachment): Promise<string | null>

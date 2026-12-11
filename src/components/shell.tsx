@@ -3,7 +3,7 @@
 import { useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Plus, ScrollText, SquarePen } from 'lucide-react'
+import { LayoutDashboard, Lightbulb, Plus, ScrollText, SquarePen } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -39,6 +39,7 @@ const LINKS = [
   { to: '/', label: '交易总览', icon: LayoutDashboard, end: true },
   { to: '/strategies', label: '策略研究', icon: SquarePen, end: false },
   { to: '/trades', label: '交易记录', icon: ScrollText, end: false },
+  { to: '/insights', label: '思想感悟', icon: Lightbulb, end: false },
 ]
 
 /**

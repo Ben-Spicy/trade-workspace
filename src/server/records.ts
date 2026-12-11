@@ -1,6 +1,7 @@
 import type {
   Account,
   DisciplineRule,
+  Insight,
   ResearchNote,
   Review,
   Strategy,
@@ -9,11 +10,13 @@ import type {
 } from '@/domain/types'
 import {
   deleteAccount,
+  deleteInsight,
   deleteNote,
   deleteRule,
   deleteStrategy,
   deleteTrade,
   saveAccount,
+  saveInsight,
   saveNote,
   saveReview,
   saveRule,
@@ -54,6 +57,9 @@ export async function saveRecord(kind: string, body: unknown): Promise<void> {
     case 'rules':
       await saveRule(supabase, body as DisciplineRule)
       return
+    case 'insights':
+      await saveInsight(supabase, body as Insight)
+      return
     default:
       throw new HttpError('没有这个资源', 404)
   }
@@ -82,6 +88,9 @@ export async function deleteRecord(kind: string, id: string): Promise<void> {
       return
     case 'rules':
       await deleteRule(supabase, id)
+      return
+    case 'insights':
+      await deleteInsight(supabase, id)
       return
     default:
       throw new HttpError('没有这个资源', 404)

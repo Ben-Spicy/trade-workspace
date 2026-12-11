@@ -123,6 +123,17 @@ export interface DisciplineRule {
   active: boolean
 }
 
+/** A written reflection. `list` keeps separate lines; `text` keeps one passage. */
+export interface Insight {
+  id: string
+  name: string
+  kind: 'list' | 'text'
+  items: string[]
+  body: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface Ledger {
   accounts: Account[]
   settings: Settings
@@ -133,6 +144,7 @@ export interface Ledger {
   reviews: Review[]
   attachments: Attachment[]
   rules: DisciplineRule[]
+  insights: Insight[]
 }
 
 export interface TradeDraft {
