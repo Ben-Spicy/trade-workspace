@@ -127,7 +127,12 @@ function InsightDialog({ insight, onClose }: { insight?: Insight; onClose: () =>
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-xl" aria-describedby={undefined}>
+      <DialogContent
+        className="sm:max-w-xl"
+        aria-describedby={undefined}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>{insight ? '修改思想感悟' : '新建思想感悟'}</DialogTitle>
         </DialogHeader>
