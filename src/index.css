@@ -90,6 +90,118 @@
   overflow: hidden;
 }
 
+[data-slot="sidebar-menu-button"][data-active="true"] {
+  background: var(--sidebar-active);
+}
+
+.insight-drag,
+.strategy-drag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-inline-start: -0.25rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.insight-drag:is(:hover, :focus-visible),
+.strategy-drag:is(:hover, :focus-visible) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.insight-board[data-dragging],
+.insight-board[data-dragging] *,
+.strategy-board[data-dragging],
+.strategy-board[data-dragging] * {
+  cursor: grabbing;
+}
+.insight-card[data-dragging],
+.strategy-card[data-dragging] {
+  z-index: 2;
+  opacity: 0.92;
+}
+.insight-status,
+.strategy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.insight-card,
+.insight-panel,
+.insight-line,
+.strategy-card,
+.strategy-panel,
+.strategy-line {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    translate 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@starting-style {
+  .insight-card[data-enter],
+  .insight-panel,
+  .insight-line,
+  .strategy-card[data-enter],
+  .strategy-panel,
+  .strategy-line {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.insight-card[data-leaving],
+.insight-line[data-leaving],
+.strategy-card[data-leaving],
+.strategy-line[data-leaving] {
+  opacity: 0;
+  translate: 0 6px;
+  pointer-events: none;
+  transition-duration: 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .insight-card,
+  .insight-panel,
+  .insight-line,
+  .strategy-card,
+  .strategy-panel,
+  .strategy-line {
+    translate: none;
+    transition-duration: 100ms;
+  }
+
+  @starting-style {
+    .insight-card[data-enter],
+    .insight-panel,
+    .insight-line,
+    .strategy-card[data-enter],
+    .strategy-panel,
+    .strategy-line {
+      translate: none;
+    }
+  }
+
+  .insight-card[data-leaving],
+  .insight-line[data-leaving],
+  .strategy-card[data-leaving],
+  .strategy-line[data-leaving] {
+    translate: none;
+  }
+}
+
 @media print {
   [data-slot="sidebar"],
   [data-slot="sidebar-trigger"],
@@ -129,6 +241,7 @@
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-active: oklch(0.90 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
 }
@@ -163,6 +276,7 @@
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-active: oklch(0.34 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 }

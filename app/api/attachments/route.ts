@@ -1,5 +1,6 @@
-import { serverClient, uploadFiles } from '@/data/cloud'
+import { uploadFiles } from '@/data/cloud'
 import { run } from '@/server/http'
+import { sessionClient } from '@/server/supabase'
 
 /** Stores uploaded files and links them to a trade or a strategy. */
 export function POST(request: Request): Promise<Response> {
@@ -9,7 +10,7 @@ export function POST(request: Request): Promise<Response> {
     if (files.length === 0) throw new Error('没有选择文件')
     const tradeId = form.get('tradeId')
     const strategyId = form.get('strategyId')
-    const created = await uploadFiles(serverClient(), files, {
+    const created = await uploadFiles(await sessionClient(), files, {
       tradeId: typeof tradeId === 'string' && tradeId ? tradeId : null,
       strategyId: typeof strategyId === 'string' && strategyId ? strategyId : null,
     })

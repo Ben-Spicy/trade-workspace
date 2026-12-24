@@ -41,6 +41,8 @@ export interface LedgerStore {
   deleteRule(id: string): Promise<void>
   saveInsight(insight: Insight): Promise<void>
   deleteInsight(id: string): Promise<void>
+  saveStrategyOrder(ids: string[]): Promise<void>
+  saveInsightOrder(ids: string[]): Promise<void>
   addFiles(files: File[], link: FileLink): Promise<Attachment[]>
   deleteAttachment(attachment: Attachment): Promise<void>
   fileUrl(attachment: Attachment): Promise<string | null>

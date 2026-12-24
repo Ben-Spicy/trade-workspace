@@ -1,16 +1,17 @@
-import { loadLedger, replaceLedger, serverClient } from '@/data/cloud'
+import { loadLedger, replaceLedger } from '@/data/cloud'
 import type { Ledger } from '@/domain/types'
 import { noContent, readJson, run } from '@/server/http'
+import { sessionClient } from '@/server/supabase'
 
-/** Loads the ledger stored in the Supabase project from `.env`. */
+/** Loads the signed-in account's ledger. */
 export function GET(): Promise<Response> {
-  return run(async () => Response.json(await loadLedger(serverClient())))
+  return run(async () => Response.json(await loadLedger(await sessionClient())))
 }
 
 /** Replaces that ledger with the posted book. */
 export function PUT(request: Request): Promise<Response> {
   return run(async () => {
-    await replaceLedger(serverClient(), await readJson<Ledger>(request))
+    await replaceLedger(await sessionClient(), await readJson<Ledger>(request))
     return noContent()
   })
 }

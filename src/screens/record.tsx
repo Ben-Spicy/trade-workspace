@@ -59,17 +59,16 @@ export function RecordPage() {
           router.push('/trades')
         }}
       />
-      {confirming && initial ? (
-        <ConfirmDialog
-          title="删除这笔交易？"
-          body="成交、复盘和附件会一起从账本里去掉。已经导出的 CSV 不会改变。"
-          confirmLabel="删除"
-          onResult={(confirmed) => {
-            setConfirming(false)
-            if (confirmed) void desk.deleteTrade(initial.id).then(() => router.push('/trades'))
-          }}
-        />
-      ) : null}
+      <ConfirmDialog
+        open={confirming && Boolean(initial)}
+        title="删除这笔交易？"
+        body="成交、复盘和附件会一起从账本里去掉。已经导出的 CSV 不会改变。"
+        confirmLabel="删除"
+        onResult={(confirmed) => {
+          setConfirming(false)
+          if (confirmed && initial) void desk.deleteTrade(initial.id).then(() => router.push('/trades'))
+        }}
+      />
     </>
   )
 }

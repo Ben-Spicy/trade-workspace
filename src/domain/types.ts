@@ -38,6 +38,7 @@ export interface Strategy {
   currentVersion: string
   createdAt: string
   updatedAt: string
+  sortOrder: number
 }
 
 export interface StrategyVersion {
@@ -132,6 +133,7 @@ export interface Insight {
   body: string
   createdAt: string
   updatedAt: string
+  sortOrder: number
 }
 
 export interface Ledger {

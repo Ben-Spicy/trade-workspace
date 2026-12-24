@@ -101,6 +101,20 @@ export function createLocalStore(): LedgerStore {
     deleteRule: async (id) => updateLocal((ledger) => ({ ...ledger, rules: ledger.rules.filter((rule) => rule.id !== id) })),
     saveInsight: async (insight) => updateLocal((ledger) => ({ ...ledger, insights: upsert(ledger.insights, insight) })),
     deleteInsight: async (id) => updateLocal((ledger) => ({ ...ledger, insights: ledger.insights.filter((insight) => insight.id !== id) })),
+    saveStrategyOrder: async (ids) => updateLocal((ledger) => ({
+      ...ledger,
+      strategies: ledger.strategies.map((strategy) => {
+        const index = ids.indexOf(strategy.id)
+        return index === -1 ? strategy : { ...strategy, sortOrder: index }
+      }),
+    })),
+    saveInsightOrder: async (ids) => updateLocal((ledger) => ({
+      ...ledger,
+      insights: ledger.insights.map((insight) => {
+        const index = ids.indexOf(insight.id)
+        return index === -1 ? insight : { ...insight, sortOrder: index }
+      }),
+    })),
     addFiles: async (files, link) => {
       const created: Attachment[] = []
       for (const file of files) {

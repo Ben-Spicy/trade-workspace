@@ -642,25 +642,24 @@ function TradeFiles({
               <DialogTitle>{preview.name}</DialogTitle>
             </DialogHeader>
             {preview.kind === 'pdf' ? (
-              <iframe title={preview.name} src={preview.url} className="h-[70vh] w-full rounded-lg" />
+              <iframe title={preview.name} src={preview.url} className="h-[min(70vh,calc(100dvh-8rem))] w-full rounded-lg" />
             ) : (
-              <img src={preview.url} alt={preview.name} className="max-h-[70vh] w-full object-contain" />
+              <img src={preview.url} alt={preview.name} className="max-h-[min(70vh,calc(100dvh-8rem))] w-full object-contain" />
             )}
           </DialogContent>
         </Dialog>
       ) : null}
-      {removing ? (
-        <ConfirmDialog
-          title="删除这个附件？"
-          body={`「${removing.fileName}」会从这笔交易里去掉。`}
-          confirmLabel="删除"
-          onResult={(confirmed) => {
-            const id = removing.id
-            setRemoving(null)
-            if (confirmed) void desk.deleteAttachment(id)
-          }}
-        />
-      ) : null}
+      <ConfirmDialog
+        open={Boolean(removing)}
+        title="删除这个附件？"
+        body={`「${removing?.fileName ?? ''}」会从这笔交易里去掉。`}
+        confirmLabel="删除"
+        onResult={(confirmed) => {
+          const id = removing?.id
+          setRemoving(null)
+          if (confirmed && id) void desk.deleteAttachment(id)
+        }}
+      />
     </FieldSet>
   )
 }

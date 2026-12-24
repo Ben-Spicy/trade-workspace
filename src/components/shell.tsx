@@ -199,13 +199,22 @@ export function RecordLink() {
   )
 }
 
-/** Confirmation that must be answered before a destructive ledger change. */
+/**
+ * Confirmation that must be answered before a destructive ledger change.
+ * @param open - When set, the dialog stays mounted so the close animation can finish
+ * @param title - Heading shown in the dialog
+ * @param body - Consequence of confirming
+ * @param confirmLabel - Label on the destructive action
+ * @param onResult - Called with the trader's choice after the dialog starts closing
+ */
 export function ConfirmDialog({
+  open = true,
   title,
   body,
   confirmLabel,
   onResult,
 }: {
+  open?: boolean
   title: string
   body: string
   confirmLabel: string
@@ -214,9 +223,9 @@ export function ConfirmDialog({
   const confirmed = useRef(false)
   return (
     <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (open) return
+      open={open}
+      onOpenChange={(next) => {
+        if (next) return
         const choice = confirmed.current
         confirmed.current = false
         onResult(choice)

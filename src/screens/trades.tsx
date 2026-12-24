@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { SearchIcon } from 'lucide-react'
+import { SearchIcon, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
@@ -26,6 +26,7 @@ type SortKey = 'time' | 'symbol' | 'pnl'
 export function TradesPage() {
   const { ledger, ready, pending, saveTrade, deleteTrade } = useDesk()
   const [removing, setRemoving] = useState<Trade | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [strategyId, setStrategyId] = useState('all')
   const [direction, setDirection] = useState('all')
@@ -118,7 +119,10 @@ export function TradesPage() {
                 zone={ledger.settings.timezone}
                 pending={pending}
                 onSaveNote={(next, done) => saveTrade({ ...next, updatedAt: new Date().toISOString() }, undefined, done)}
-                onDelete={() => setRemoving(trade)}
+                onDelete={() => {
+                  setRemoving(trade)
+                  setConfirmOpen(true)
+                }}
               />
             ))}
           </TableBody>
@@ -161,18 +165,17 @@ export function TradesPage() {
           </PaginationContent>
         </Pagination>
       </div>
-      {removing ? (
-        <ConfirmDialog
-          title="删除这笔交易？"
-          body={`「${removing.symbol}」会从账本里去掉，成交、复盘和附件一起删除。`}
-          confirmLabel="删除"
-          onResult={(confirmed) => {
-            const id = removing.id
-            setRemoving(null)
-            if (confirmed) void deleteTrade(id)
-          }}
-        />
-      ) : null}
+      <ConfirmDialog
+        open={confirmOpen}
+        title="删除这笔交易？"
+        body={`「${removing?.symbol ?? ''}」会从账本里去掉，成交、复盘和附件一起删除。`}
+        confirmLabel="删除"
+        onResult={(confirmed) => {
+          const id = removing?.id
+          setConfirmOpen(false)
+          if (confirmed && id) void deleteTrade(id)
+        }}
+      />
     </>
   )
 }
@@ -227,7 +230,10 @@ function TradeRow({ trade, strategy, zone, pending, onSaveNote, onDelete }: { tr
           <Button variant="outline" size="sm" asChild>
             <Link href={`/trades/${trade.id}`}>修改</Link>
           </Button>
-          <Button type="button" variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>删除</Button>
+          <Button type="button" variant="outline" size="sm" className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
+            <Trash2 aria-hidden="true" />
+            删除
+          </Button>
         </div>
       </TableCell>
     </TableRow>
@@ -286,11 +292,12 @@ function TradeNote({ trade, pending, onSave }: { trade: Trade; pending: boolean;
           <DialogFooter>
             <Button
               type="button"
-              variant="ghost"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              variant="outline"
+              className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
               disabled={pending || saving}
               onClick={() => setConfirmingClear(true)}
             >
+              <Trash2 aria-hidden="true" />
               删除
             </Button>
             <Button
@@ -303,17 +310,16 @@ function TradeNote({ trade, pending, onSave }: { trade: Trade; pending: boolean;
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {confirmingClear ? (
-        <ConfirmDialog
-          title="删除这条备注？"
-          body="这条备注会从这笔交易里去掉。"
-          confirmLabel="删除"
-          onResult={(confirmed) => {
-            setConfirmingClear(false)
-            if (confirmed) save('', '已删除备注')
-          }}
-        />
-      ) : null}
+      <ConfirmDialog
+        open={confirmingClear}
+        title="删除这条备注？"
+        body="这条备注会从这笔交易里去掉。"
+        confirmLabel="删除"
+        onResult={(confirmed) => {
+          setConfirmingClear(false)
+          if (confirmed) save('', '已删除备注')
+        }}
+      />
     </>
   )
 }

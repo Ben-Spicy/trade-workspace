@@ -32,18 +32,6 @@ export function clientFor(config: CloudConfig): SupabaseClient {
 }
 
 /**
- * Client for the project in the environment. Used by Route Handlers.
- * @returns The shared Supabase client
- * @throws When either env value is missing
- */
-export function serverClient(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-  if (!url || !key) throw new Error('还没有配置 Supabase 地址和 key')
-  return clientFor({ url, key })
-}
-
-/**
  * Browser store that talks to Supabase directly. Used when the project is not the one in `.env`.
  * @param config - Project url and publishable key
  * @returns The cloud ledger store
@@ -68,6 +56,8 @@ export function createCloudStore(config: CloudConfig): LedgerStore {
     deleteRule: (id) => deleteRule(supabase, id),
     saveInsight: (insight) => saveInsight(supabase, insight),
     deleteInsight: (id) => deleteInsight(supabase, id),
+    saveStrategyOrder: (ids) => saveCardOrder(supabase, 'strategies', ids),
+    saveInsightOrder: (ids) => saveCardOrder(supabase, 'insights', ids),
     addFiles: (files, link) => uploadFiles(supabase, files, link),
     deleteAttachment: (attachment) => removeAttachment(supabase, attachment.id),
     fileUrl: (attachment) => signedFileUrl(supabase, attachment.id),
@@ -84,7 +74,7 @@ export function createCloudStore(config: CloudConfig): LedgerStore {
 export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
   const [accounts, settings, strategies, versions, notes, trades, reviews, attachments, rules, insights] = await Promise.all([
     supabase.from('accounts').select('*'),
-    supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+    loadSettings(supabase),
     supabase.from('strategies').select('*'),
     supabase.from('strategy_versions').select('*'),
     supabase.from('research_notes').select('*'),
@@ -112,8 +102,25 @@ export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
 
 /** @param supabase - Project client @param settings - Desk settings @throws When the upsert is rejected */
 export async function saveSettings(supabase: SupabaseClient, settings: Settings): Promise<void> {
-  const { error } = await supabase.from('settings').upsert(settingsToRow(settings))
+  const row = settingsToRow(settings)
+  const first = await supabase.from('settings').upsert(row)
+  if (!first.error) return
+  const { data } = await supabase.auth.getUser()
+  if (!data.user) throw new Error(first.error.message)
+  const { id: _id, ...rest } = row
+  const { error } = await supabase.from('settings').upsert({ ...rest, user_id: data.user.id }, { onConflict: 'user_id' })
   if (error) throw new Error(error.message)
+}
+
+/**
+ * Reads the settings row. Older projects keep a single id of 1; owned rows use the signed-in user.
+ * @param supabase - Project client
+ * @returns The settings query result
+ */
+async function loadSettings(supabase: SupabaseClient) {
+  const byId = await supabase.from('settings').select('*').eq('id', 1).maybeSingle()
+  if (!byId.error) return byId
+  return supabase.from('settings').select('*').maybeSingle()
 }
 
 /** @param supabase - Project client @param account - Account to insert or update @throws When the upsert is rejected */
@@ -130,7 +137,12 @@ export async function deleteAccount(supabase: SupabaseClient, id: string): Promi
 
 /** @param supabase - Project client @param strategy - Strategy to insert or update @throws When the upsert is rejected */
 export async function saveStrategy(supabase: SupabaseClient, strategy: Strategy): Promise<void> {
-  const { error } = await supabase.from('strategies').upsert(strategyToRow(strategy))
+  const row = strategyToRow(strategy)
+  const first = await supabase.from('strategies').upsert(row)
+  if (!first.error) return
+  if (!first.error.message.includes('sort_order')) throw new Error(first.error.message)
+  const { sort_order: _sortOrder, ...rest } = row
+  const { error } = await supabase.from('strategies').upsert(rest)
   if (error) throw new Error(error.message)
 }
 
@@ -198,6 +210,20 @@ export async function saveInsight(supabase: SupabaseClient, insight: Insight): P
 export async function deleteInsight(supabase: SupabaseClient, id: string): Promise<void> {
   const { error } = await supabase.from('insights').delete().eq('id', id)
   if (error) throw new Error(error.message)
+}
+
+/**
+ * Writes card positions. The first id becomes sort order 0.
+ * @param supabase - Project client
+ * @param table - strategies or insights
+ * @param ids - Card ids in display order
+ * @throws When an update is rejected
+ */
+export async function saveCardOrder(supabase: SupabaseClient, table: 'strategies' | 'insights', ids: string[]): Promise<void> {
+  for (const [index, id] of ids.entries()) {
+    const { error } = await supabase.from(table).update({ sort_order: index }).eq('id', id)
+    if (error) throw new Error(error.message)
+  }
 }
 
 /**
@@ -278,7 +304,7 @@ export async function replaceLedger(supabase: SupabaseClient, ledger: Ledger): P
     if (error) throw new Error(error.message)
   }
   await insertRows(supabase, 'accounts', ledger.accounts.map(accountToRow))
-  await insertRows(supabase, 'strategies', ledger.strategies.map(strategyToRow))
+  await insertRows(supabase, 'strategies', ledger.strategies.map((strategy) => strategyToRow(strategy)))
   await insertRows(supabase, 'strategy_versions', ledger.versions.map(versionToRow))
   await insertRows(supabase, 'research_notes', ledger.notes.map(noteToRow))
   await insertRows(supabase, 'discipline_rules', ledger.rules.map(ruleToRow))
@@ -350,6 +376,7 @@ function strategyFromRow(row: Record<string, unknown>): Strategy {
     currentVersion: String(row.current_version ?? 'v1.0'),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    sortOrder: num(row.sort_order),
   }
 }
 
@@ -363,6 +390,7 @@ function strategyToRow(strategy: Strategy): Record<string, unknown> {
     current_version: strategy.currentVersion,
     created_at: strategy.createdAt,
     updated_at: strategy.updatedAt,
+    sort_order: strategy.sortOrder,
   }
 }
 
@@ -551,6 +579,7 @@ function insightFromRow(row: Record<string, unknown>): Insight {
     body: String(row.body ?? ''),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    sortOrder: num(row.sort_order),
   }
 }
 
@@ -563,6 +592,7 @@ function insightToRow(insight: Insight): Record<string, unknown> {
     body: insight.body,
     created_at: insight.createdAt,
     updated_at: insight.updatedAt,
+    sort_order: insight.sortOrder,
   }
 }
 

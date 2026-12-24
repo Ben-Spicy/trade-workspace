@@ -36,6 +36,8 @@ export function createApiStore(): LedgerStore {
     deleteRule: (id) => send(`/api/records/rules/${id}`, 'DELETE'),
     saveInsight: (insight) => send('/api/records/insights', 'POST', insight),
     deleteInsight: (id) => send(`/api/records/insights/${id}`, 'DELETE'),
+    saveStrategyOrder: (ids) => send('/api/order', 'PUT', { kind: 'strategies', ids }),
+    saveInsightOrder: (ids) => send('/api/order', 'PUT', { kind: 'insights', ids }),
     addFiles: async (files, link) => {
       const form = new FormData()
       for (const file of files) form.append('files', file)
@@ -61,7 +63,7 @@ export function isEnvProject(config: { url: string; key: string }): boolean {
   return config.url === process.env.NEXT_PUBLIC_SUPABASE_URL && config.key === process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 }
 
-async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Account | Settings | Strategy | StrategyVersion | ResearchNote | Trade | Review | DisciplineRule | Insight | Ledger): Promise<void> {
+async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Account | Settings | Strategy | StrategyVersion | ResearchNote | Trade | Review | DisciplineRule | Insight | Ledger | { kind: 'strategies' | 'insights'; ids: string[] }): Promise<void> {
   await request(path, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),

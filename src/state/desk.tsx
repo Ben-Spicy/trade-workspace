@@ -42,6 +42,8 @@ interface DeskApi {
   deleteRule: (id: string) => Promise<void>
   saveInsight: (insight: Insight) => Promise<void>
   deleteInsight: (id: string) => Promise<void>
+  saveStrategyOrder: (ids: string[]) => Promise<void>
+  saveInsightOrder: (ids: string[]) => Promise<void>
   deleteAttachment: (id: string) => Promise<void>
   fileUrl: (id: string) => Promise<string | null>
 }
@@ -185,6 +187,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       deleteRule: (id) => run(() => storeRef.current.deleteRule(id)),
       saveInsight: (insight) => run(() => storeRef.current.saveInsight(insight), '已保存'),
       deleteInsight: (id) => run(() => storeRef.current.deleteInsight(id), '已删除'),
+      saveStrategyOrder: (ids) => run(() => storeRef.current.saveStrategyOrder(ids)),
+      saveInsightOrder: (ids) => run(() => storeRef.current.saveInsightOrder(ids)),
       deleteAttachment: (id) => run(async () => {
         const file = storeRef.current && ledger.attachments.find((item) => item.id === id)
         if (!file) return

@@ -23,9 +23,9 @@ import {
   saveStrategy,
   saveTrade,
   saveVersion,
-  serverClient,
 } from '@/data/cloud'
 import { HttpError } from '@/server/http'
+import { sessionClient } from '@/server/supabase'
 
 /**
  * Inserts or updates one ledger row. The kind selects the table.
@@ -34,7 +34,7 @@ import { HttpError } from '@/server/http'
  * @throws When the kind is unknown or Supabase rejects the write
  */
 export async function saveRecord(kind: string, body: unknown): Promise<void> {
-  const supabase = serverClient()
+  const supabase = await sessionClient()
   switch (kind) {
     case 'accounts':
       await saveAccount(supabase, body as Account)
@@ -72,7 +72,7 @@ export async function saveRecord(kind: string, body: unknown): Promise<void> {
  * @throws When the kind cannot be deleted or Supabase rejects the delete
  */
 export async function deleteRecord(kind: string, id: string): Promise<void> {
-  const supabase = serverClient()
+  const supabase = await sessionClient()
   switch (kind) {
     case 'accounts':
       await deleteAccount(supabase, id)

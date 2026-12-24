@@ -73,7 +73,7 @@ export function OverviewPage() {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>这个范围里还没有已平仓的成交</EmptyTitle>
-            <EmptyDescription>{outsideRangeNote(ledger.trades, range, strategyId, ledger.settings.timezone) ?? '记一笔完整交易后，这里会计算净盈亏、回撤和纪律执行率。'}</EmptyDescription>
+            <EmptyDescription>{outsideRangeNote(ledger.trades, range, strategyId, ledger.settings.timezone) ?? '记一笔完整交易后，这里会计算净盈亏和回撤。'}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (

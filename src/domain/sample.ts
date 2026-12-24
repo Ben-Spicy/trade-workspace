@@ -77,9 +77,9 @@ export function buildSampleLedger(now = '2026-12-08T08:00:00.000Z'): Ledger {
 
 function buildStrategies(now: string): Strategy[] {
   return [
-    { id: TREND, name: '趋势回踩', status: 'active', summary: '趋势延续 / 回踩确认 / 1H', marketNote: '高流动性标的；1H 趋势向上，价格位于 EMA20 上方。', currentVersion: 'v1.3', createdAt: '2026-10-02T02:00:00.000Z', updatedAt: now },
-    { id: BREAKOUT, name: '区间突破', status: 'active', summary: '波动扩张 / 突破确认 / 4H', marketNote: '区间收敛后波动扩张，等收盘突破再进。', currentVersion: 'v2.0', createdAt: '2026-09-12T02:00:00.000Z', updatedAt: now },
-    { id: MEAN, name: '均值回归', status: 'watching', summary: '震荡行情 / 偏离回归 / 15m', marketNote: '只在明确的震荡日使用，趋势日不做。', currentVersion: 'v0.8', createdAt: '2026-08-20T02:00:00.000Z', updatedAt: now },
+    { id: TREND, name: '趋势回踩', status: 'active', summary: '趋势延续 / 回踩确认 / 1H', marketNote: '高流动性标的；1H 趋势向上，价格位于 EMA20 上方。', currentVersion: 'v1.3', createdAt: '2026-10-02T02:00:00.000Z', updatedAt: now, sortOrder: 0 },
+    { id: BREAKOUT, name: '区间突破', status: 'active', summary: '波动扩张 / 突破确认 / 4H', marketNote: '区间收敛后波动扩张，等收盘突破再进。', currentVersion: 'v2.0', createdAt: '2026-09-12T02:00:00.000Z', updatedAt: now, sortOrder: 1 },
+    { id: MEAN, name: '均值回归', status: 'watching', summary: '震荡行情 / 偏离回归 / 15m', marketNote: '只在明确的震荡日使用，趋势日不做。', currentVersion: 'v0.8', createdAt: '2026-08-20T02:00:00.000Z', updatedAt: now, sortOrder: 2 },
   ]
 }
 
