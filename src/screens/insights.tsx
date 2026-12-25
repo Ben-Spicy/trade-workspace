@@ -26,20 +26,15 @@ import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Slider } from '@/components/ui/slider'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog, DeskLoading, PageHead } from '@/components/shell'
+import { clampImportance, insightPassage } from '@/domain/insight'
 import type { Insight } from '@/domain/types'
 import { useDesk } from '@/state/desk'
-
-interface Line {
-  id: string
-  text: string
-}
 
 const ORDER_KEY = 'trade-desk-insight-order'
 
@@ -56,7 +51,7 @@ const insightSortingStrategy: SortingStrategy = ({ rects, activeIndex, overIndex
   }
 }
 
-/** Reflections written as a list of lines or one passage. */
+/** Reflections written as one passage, each with an importance from 0 to 100. */
 export function InsightsPage() {
   const desk = useDesk()
   const [editorOpen, setEditorOpen] = useState(false)
@@ -250,8 +245,10 @@ function InsightCard({
   onEdit: (insight: Insight) => void
   onDelete: (insight: Insight) => void
 }) {
+  const importance = clampImportance(insight.importance)
+  const urgent = importance > 80
   return (
-    <Card>
+    <Card className={urgent ? 'ring-destructive' : undefined}>
       <CardHeader>
         <div className="flex min-w-0 items-start gap-1">
           <button
@@ -277,13 +274,7 @@ function InsightCard({
         </CardAction>
       </CardHeader>
       <CardContent>
-        {insight.kind === 'list' ? (
-          <ul className="list-disc pl-5 text-sm text-muted-foreground">
-            {insight.items.map((item, index) => <li key={`${insight.id}-${index}`}>{item}</li>)}
-          </ul>
-        ) : (
-          <InsightMarkdown source={insight.body} />
-        )}
+        <InsightMarkdown source={insightPassage(insight)} />
       </CardContent>
     </Card>
   )
@@ -292,26 +283,20 @@ function InsightCard({
 function InsightDialog({ open, insight, onClose }: { open: boolean; insight?: Insight; onClose: () => void }) {
   const desk = useDesk()
   const [name, setName] = useState(insight?.name ?? '')
-  const [kind, setKind] = useState<'list' | 'text'>(insight?.kind ?? 'list')
-  const [lines, setLines] = useState<Line[]>(() => linesFrom(insight?.items ?? []))
-  const [body, setBody] = useState(insight?.body ?? '')
+  const [body, setBody] = useState(insight ? insightPassage(insight) : '')
+  const [importance, setImportance] = useState(clampImportance(insight?.importance))
   const [saving, setSaving] = useState(false)
-  const [leavingLine, setLeavingLine] = useState<string | null>(null)
   const busy = saving || desk.pending
   useEffect(() => {
     if (!open) return
     setName(insight?.name ?? '')
-    setKind(insight?.kind ?? 'list')
-    setLines(linesFrom(insight?.items ?? []))
-    setBody(insight?.body ?? '')
+    setBody(insight ? insightPassage(insight) : '')
+    setImportance(clampImportance(insight?.importance))
     setSaving(false)
-    setLeavingLine(null)
   }, [open, insight?.id])
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    const items = lines.map((line) => line.text.trim()).filter((text) => text.length > 0)
-    if (kind === 'list') markFirst(form, 'insight-line', items.length > 0, '至少写一条。')
     if (!form.checkValidity()) {
       form.reportValidity()
       return
@@ -322,9 +307,10 @@ function InsightDialog({ open, insight, onClose }: { open: boolean; insight?: In
       await desk.saveInsight({
         id: insight?.id ?? crypto.randomUUID(),
         name: name.trim(),
-        kind,
-        items,
+        kind: 'text',
+        items: [],
         body: body.trim(),
+        importance: clampImportance(importance),
         createdAt: insight?.createdAt ?? now,
         updatedAt: now,
         sortOrder: insight?.sortOrder ?? frontOrder(desk.ledger.insights),
@@ -335,13 +321,6 @@ function InsightDialog({ open, insight, onClose }: { open: boolean; insight?: In
     } finally {
       setSaving(false)
     }
-  }
-  async function removeLine(id: string) {
-    const node = document.querySelector(`[data-line-id="${id}"]`)
-    flushSync(() => setLeavingLine(id))
-    await waitForMotion(node)
-    setLines((current) => current.filter((item) => item.id !== id))
-    setLeavingLine(null)
   }
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
@@ -358,77 +337,43 @@ function InsightDialog({ open, insight, onClose }: { open: boolean; insight?: In
           className="flex min-h-0 flex-1 flex-col gap-4"
           noValidate
           onSubmit={(event) => void submit(event)}
-          onInput={(event) => {
-            const target = event.target
-            if (target instanceof HTMLInputElement && target.name === 'insight-line') {
-              for (const input of event.currentTarget.querySelectorAll('input[name="insight-line"]')) {
-                if (input instanceof HTMLInputElement) input.setCustomValidity('')
-              }
-            }
-          }}
         >
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
           <Field>
             <FieldLabel htmlFor="insight-name">名称</FieldLabel>
             <Input id="insight-name" name="insight-name" required value={name} placeholder="例如：少做逆势" onChange={(event) => setName(event.target.value)} />
           </Field>
-          <FieldSet>
-            <FieldLegend variant="label">写法</FieldLegend>
-            <RadioGroup name="insight-kind" value={kind} onValueChange={(next) => setKind(next === 'text' ? 'text' : 'list')} className="flex flex-row gap-4">
-              <div className="flex items-center gap-2">
-                <RadioGroupItem value="list" id="insight-kind-list" />
-                <Label htmlFor="insight-kind-list">列表</Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <RadioGroupItem value="text" id="insight-kind-text" />
-                <Label htmlFor="insight-kind-text">正文</Label>
-              </div>
-            </RadioGroup>
-          </FieldSet>
-          {kind === 'list' ? (
-            <FieldGroup key="list" className="insight-panel gap-2">
-              {lines.map((line, index) => (
-                <div key={line.id} data-line-id={line.id} data-leaving={leavingLine === line.id ? '' : undefined} className="insight-line flex items-center gap-2">
-                  <FieldLabel htmlFor={`insight-line-${line.id}`} className="sr-only">第 {index + 1} 条</FieldLabel>
-                  <Input
-                    id={`insight-line-${line.id}`}
-                    name="insight-line"
-                    value={line.text}
-                    placeholder={`第 ${index + 1} 条`}
-                    onChange={(event) => setLines(lines.map((item) => item.id === line.id ? { ...item, text: event.target.value } : item))}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    aria-label={`删除第 ${index + 1} 条`}
-                    disabled={lines.length === 1 || leavingLine !== null}
-                    onClick={() => void removeLine(line.id)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                </div>
-              ))}
-              <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setLines([...lines, { id: crypto.randomUUID(), text: '' }])}>
-                <Plus aria-hidden="true" />
-                新增
-              </Button>
-            </FieldGroup>
-          ) : (
-            <div key="text" className="insight-panel flex flex-col gap-4">
-              <Field>
-                <FieldLabel htmlFor="insight-body">正文</FieldLabel>
-                <Textarea id="insight-body" name="insight-body" required value={body} placeholder="支持 Markdown" className="max-h-[16lh] min-h-[6lh] w-full" disabled={busy} onChange={(event) => setBody(event.target.value)} />
-              </Field>
-              {body.trim() ? (
-                <div className="rounded-lg border border-border px-3 py-2">
-                  <p className="mb-2 text-xs text-muted-foreground">预览</p>
-                  <InsightMarkdown source={body} />
-                </div>
-              ) : null}
+          <Field>
+            <div className="flex items-center justify-between gap-3">
+              <FieldLabel id="insight-importance-label" htmlFor="insight-importance">重要性</FieldLabel>
+              <span className="text-sm tabular-nums text-muted-foreground" aria-hidden="true">{importance}</span>
             </div>
-          )}
+            <Slider
+              id="insight-importance"
+              name="insight-importance"
+              className="insight-importance-slider"
+              min={0}
+              max={100}
+              step={1}
+              value={[importance]}
+              disabled={busy}
+              aria-labelledby="insight-importance-label"
+              aria-valuetext={`${importance}`}
+              onValueChange={(next) => setImportance(clampImportance(next[0]))}
+            />
+          </Field>
+          <div className="insight-panel flex flex-col gap-4">
+            <Field>
+              <FieldLabel htmlFor="insight-body">正文</FieldLabel>
+              <Textarea id="insight-body" name="insight-body" required value={body} placeholder="支持 Markdown" className="max-h-[16lh] min-h-[6lh] w-full" disabled={busy} onChange={(event) => setBody(event.target.value)} />
+            </Field>
+            {body.trim() ? (
+              <div className="rounded-lg border border-border px-3 py-2">
+                <p className="mb-2 text-xs text-muted-foreground">预览</p>
+                <InsightMarkdown source={body} />
+              </div>
+            ) : null}
+          </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>取消</Button>
@@ -487,19 +432,6 @@ function readOrder(): string[] | null {
   } catch {
     return null
   }
-}
-
-function linesFrom(items: string[]): Line[] {
-  const lines = items.map((text) => ({ id: crypto.randomUUID(), text }))
-  return lines.length > 0 ? lines : [{ id: crypto.randomUUID(), text: '' }]
-}
-
-function markFirst(form: HTMLFormElement, name: string, ok: boolean, message: string) {
-  const field = form.elements.namedItem(name)
-  const nodes = field instanceof RadioNodeList ? [...field] : field ? [field] : []
-  const inputs = nodes.filter((node): node is HTMLInputElement => node instanceof HTMLInputElement)
-  for (const input of inputs) input.setCustomValidity('')
-  if (!ok && inputs[0]) inputs[0].setCustomValidity(message)
 }
 
 /**

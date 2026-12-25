@@ -1,3 +1,4 @@
+import { normalizeInsight } from '@/domain/insight'
 import type { Attachment, Ledger } from '@/domain/types'
 import { EMPTY_SETTINGS } from '@/domain/types'
 import type { CloudConfig, LedgerStore } from '@/data/contracts'
@@ -152,7 +153,12 @@ function readLocal(): Ledger {
   if (!raw) return emptyLedger()
   try {
     const parsed = JSON.parse(raw) as Ledger
-    return { ...emptyLedger(), ...parsed, settings: { ...EMPTY_SETTINGS, ...parsed.settings } }
+    return {
+      ...emptyLedger(),
+      ...parsed,
+      settings: { ...EMPTY_SETTINGS, ...parsed.settings },
+      insights: (parsed.insights ?? []).map(normalizeInsight),
+    }
   } catch {
     return emptyLedger()
   }

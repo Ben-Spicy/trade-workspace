@@ -12,6 +12,7 @@ import type {
   StrategyVersion,
   Trade,
 } from '@/domain/types'
+import { clampImportance } from '@/domain/insight'
 import { EMPTY_SETTINGS } from '@/domain/types'
 import type { CloudConfig, FileLink, LedgerStore } from '@/data/contracts'
 
@@ -200,9 +201,21 @@ export async function deleteRule(supabase: SupabaseClient, id: string): Promise<
   if (error) throw new Error(error.message)
 }
 
+/** Whether the live insights table already has an importance column. */
+let insightImportanceColumn: boolean | null = null
+
 /** @param supabase - Project client @param insight - Reflection to insert or update @throws When the upsert is rejected */
 export async function saveInsight(supabase: SupabaseClient, insight: Insight): Promise<void> {
-  const { error } = await supabase.from('insights').upsert(insightToRow(insight))
+  if (insightImportanceColumn !== false) {
+    const { error } = await supabase.from('insights').upsert(insightToRow(insight, true))
+    if (!error) {
+      insightImportanceColumn = true
+      return
+    }
+    if (!missingImportanceColumn(error.message)) throw new Error(error.message)
+    insightImportanceColumn = false
+  }
+  const { error } = await supabase.from('insights').upsert(insightToRow(insight, false))
   if (error) throw new Error(error.message)
 }
 
@@ -308,7 +321,7 @@ export async function replaceLedger(supabase: SupabaseClient, ledger: Ledger): P
   await insertRows(supabase, 'strategy_versions', ledger.versions.map(versionToRow))
   await insertRows(supabase, 'research_notes', ledger.notes.map(noteToRow))
   await insertRows(supabase, 'discipline_rules', ledger.rules.map(ruleToRow))
-  await insertRows(supabase, 'insights', ledger.insights.map(insightToRow))
+  await insertInsightRows(supabase, ledger.insights)
   await insertRows(supabase, 'trades', ledger.trades.map(tradeToRow))
   await insertRows(supabase, 'reviews', ledger.reviews.map(reviewToRow))
   await insertRows(supabase, 'attachments', ledger.attachments.map(attachmentToRow))
@@ -570,30 +583,101 @@ function ruleFromRow(row: Record<string, unknown>): DisciplineRule {
 }
 
 function insightFromRow(row: Record<string, unknown>): Insight {
-  const items = Array.isArray(row.items) ? row.items.map((item) => String(item)).filter((item) => item.trim().length > 0) : []
+  const packed = packedInsightItems(row.items)
+  const items = Array.isArray(row.items)
+    ? row.items.map((item) => String(item)).filter((item) => item.trim().length > 0)
+    : packed.lines
   return {
     id: String(row.id),
     name: String(row.name ?? ''),
     kind: row.kind === 'text' ? 'text' : 'list',
     items,
     body: String(row.body ?? ''),
+    importance: importanceFromRow(row.importance, packed.importance),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     sortOrder: num(row.sort_order),
   }
 }
 
-function insightToRow(insight: Insight): Record<string, unknown> {
-  return {
+/**
+ * Maps a reflection onto the insights row.
+ * @param insight - Reflection to store
+ * @param withColumn - When false, importance is kept inside items because the column is missing
+ */
+function insightToRow(insight: Insight, withColumn = insightImportanceColumn !== false): Record<string, unknown> {
+  const importance = clampImportance(insight.importance)
+  const row: Record<string, unknown> = {
     id: insight.id,
     name: insight.name,
     kind: insight.kind,
-    items: insight.items,
+    items: withColumn ? insight.items : packedItems(insight, importance),
     body: insight.body,
     created_at: insight.createdAt,
     updated_at: insight.updatedAt,
     sort_order: insight.sortOrder,
   }
+  if (withColumn) row.importance = importance
+  return row
+}
+
+/**
+ * Inserts reflections, packing importance into items when the column is absent.
+ * @param supabase - Project client
+ * @param insights - Reflections to insert
+ * @throws When the insert is rejected
+ */
+async function insertInsightRows(supabase: SupabaseClient, insights: Insight[]): Promise<void> {
+  if (insights.length === 0) return
+  if (insightImportanceColumn !== false) {
+    const { error } = await supabase.from('insights').insert(insights.map((insight) => insightToRow(insight, true)))
+    if (!error) {
+      insightImportanceColumn = true
+      return
+    }
+    if (!missingImportanceColumn(error.message)) throw new Error(error.message)
+    insightImportanceColumn = false
+  }
+  await insertRows(supabase, 'insights', insights.map((insight) => insightToRow(insight, false)))
+}
+
+/**
+ * Reads importance and leftover lines from an items value written before the column existed.
+ * @param value - The stored items field
+ */
+function packedInsightItems(value: unknown): { importance: number; lines: string[] } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { importance: 0, lines: [] }
+  const packed = value as { importance?: unknown; lines?: unknown }
+  const lines = Array.isArray(packed.lines)
+    ? packed.lines.map((item) => String(item)).filter((item) => item.trim().length > 0)
+    : []
+  return { importance: clampImportance(packed.importance), lines }
+}
+
+/**
+ * Stores importance beside any list lines that have not been rewritten as body text.
+ * @param insight - Reflection being saved
+ * @param importance - Clamped importance
+ */
+function packedItems(insight: Insight, importance: number): { importance: number; lines?: string[] } {
+  if (insight.body.trim() || insight.items.length === 0) return { importance }
+  return { importance, lines: insight.items }
+}
+
+/**
+ * Prefers the importance column, and keeps a packed value if the new column is still the default 0.
+ * @param column - Value from insights.importance, if the column exists
+ * @param packed - Value stored in items before the column existed
+ */
+function importanceFromRow(column: unknown, packed: number): number {
+  if (column == null) return packed
+  const stored = clampImportance(column)
+  return stored === 0 && packed > 0 ? packed : stored
+}
+
+/** @param message - PostgREST error text */
+function missingImportanceColumn(message: string): boolean {
+  return message.includes('importance') && (message.includes('does not exist') || message.includes('Could not find') || message.includes('schema cache'))
 }
 
 function ruleToRow(rule: DisciplineRule): Record<string, unknown> {

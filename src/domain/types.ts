@@ -124,13 +124,15 @@ export interface DisciplineRule {
   active: boolean
 }
 
-/** A written reflection. `list` keeps separate lines; `text` keeps one passage. */
+/** A written reflection. Importance runs from 0 to 100; above 80 the card border turns red. */
 export interface Insight {
   id: string
   name: string
   kind: 'list' | 'text'
   items: string[]
   body: string
+  /** 0–100. Larger numbers are more important. Missing on rows saved before this field existed. */
+  importance: number
   createdAt: string
   updatedAt: string
   sortOrder: number

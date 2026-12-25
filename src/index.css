@@ -116,6 +116,24 @@
   background: var(--muted);
   color: var(--foreground);
 }
+.insight-importance-slider [data-slot="slider-track"] {
+  height: 0.5rem;
+  background: linear-gradient(
+    to right,
+    oklch(0.55 0.15 145) 0 50%,
+    oklch(0.64 0.15 85) 50% 80%,
+    oklch(0.55 0.2 27) 80% 100%
+  );
+}
+.insight-importance-slider [data-slot="slider-range"] {
+  background: transparent;
+}
+@media (forced-colors: active) {
+  .insight-importance-slider [data-slot="slider-track"] {
+    background: Canvas;
+    outline: 1px solid CanvasText;
+  }
+}
 .insight-board {
   columns: 20rem;
   column-gap: 1rem;
