@@ -15,9 +15,9 @@ import {
 import {
   SortableContext,
   arrayMove,
-  rectSortingStrategy,
   sortableKeyboardCoordinates,
   useSortable,
+  type SortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { GripVertical, Lightbulb, Plus, SquarePen, Trash2 } from 'lucide-react'
@@ -42,6 +42,19 @@ interface Line {
 }
 
 const ORDER_KEY = 'trade-desk-insight-order'
+
+/** Slides a card into the next slot and keeps its own height. */
+const insightSortingStrategy: SortingStrategy = ({ rects, activeIndex, overIndex, index }) => {
+  const rect = rects[index]
+  const next = arrayMove(rects, activeIndex, overIndex)[index]
+  if (!rect || !next) return null
+  return {
+    x: next.left - rect.left,
+    y: next.top - rect.top,
+    scaleX: 1,
+    scaleY: 1,
+  }
+}
 
 /** Reflections written as a list of lines or one passage. */
 export function InsightsPage() {
@@ -139,9 +152,9 @@ export function InsightsPage() {
           onDragCancel={() => setDragging(false)}
           onDragEnd={onDragEnd}
         >
-          <SortableContext items={insights.map((insight) => insight.id)} strategy={rectSortingStrategy}>
+          <SortableContext items={insights.map((insight) => insight.id)} strategy={insightSortingStrategy}>
             <ul
-              className="insight-board grid w-full min-w-0 gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))]"
+              className="insight-board w-full min-w-0"
               aria-label="思想感悟"
               data-dragging={dragging ? '' : undefined}
             >
@@ -238,7 +251,7 @@ function InsightCard({
   onDelete: (insight: Insight) => void
 }) {
   return (
-    <Card className="h-full">
+    <Card>
       <CardHeader>
         <div className="flex min-w-0 items-start gap-1">
           <button
