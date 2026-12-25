@@ -27,7 +27,6 @@ export function TradesPage() {
   const [query, setQuery] = useState('')
   const [strategyId, setStrategyId] = useState('all')
   const [direction, setDirection] = useState('all')
-  const [exitFilter, setExitFilter] = useState<'all' | ExitKind>('all')
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'time', dir: 'desc' })
   const [page, setPage] = useState(0)
   const pageSize = 8
@@ -41,11 +40,10 @@ export function TradesPage() {
       if (query && !haystack.includes(query.trim().toLowerCase())) return false
       if (strategyId !== 'all' && trade.strategyId !== strategyId) return false
       if (direction !== 'all' && trade.direction !== direction) return false
-      if (exitFilter !== 'all' && exitKind(trade) !== exitFilter) return false
       return true
     })
     return filtered.slice().sort((a, b) => compare(a, b, sort.key) * (sort.dir === 'asc' ? 1 : -1))
-  }, [direction, exitFilter, ledger.trades, query, sort.dir, sort.key, strategyId])
+  }, [direction, ledger.trades, query, sort.dir, sort.key, strategyId])
 
   const pages = Math.max(1, Math.ceil(rows.length / pageSize))
   const safePage = Math.min(page, pages - 1)
@@ -85,7 +83,6 @@ export function TradesPage() {
         </InputGroup>
         <FilterSelect label="策略" value={strategyId} onChange={(value) => { setStrategyId(value); setPage(0) }} options={[{ id: 'all', label: '全部策略' }, ...ledger.strategies.map((strategy) => ({ id: strategy.id, label: strategy.name }))]} />
         <FilterSelect label="方向" value={direction} onChange={(value) => { setDirection(value); setPage(0) }} options={[{ id: 'all', label: '全部方向' }, { id: 'long', label: '做多' }, { id: 'short', label: '做空' }]} />
-        <FilterSelect label="出场状态" value={exitFilter} onChange={(value) => { setExitFilter(value as 'all' | ExitKind); setPage(0) }} options={[{ id: 'all', label: '出场状态' }, { id: 'target', label: '止盈出场' }, { id: 'stop', label: '止损出场' }]} />
       </search>
       {rows.length === 0 ? (
         <EmptyCard title="没有符合条件的交易" body="换一组筛选，或记入下一笔成交。" />
@@ -100,7 +97,6 @@ export function TradesPage() {
               <TableHead>方向/杠杆</TableHead>
               <TableHead>入场价格</TableHead>
               <TableHead>出场价格</TableHead>
-              <TableHead>出场状态</TableHead>
               <TableHead><SortButton label="净盈亏" active={sort.key === 'pnl'} dir={sort.dir} onPress={() => toggleSort('pnl')} /></TableHead>
               <TableHead>状态</TableHead>
               <TableHead>操作</TableHead>
@@ -213,7 +209,6 @@ function TradeRow({ trade, strategy, zone, onDelete }: { trade: Trade; strategy:
       </TableCell>
       <TableCell>{formatPrice(trade.entryPrice)}</TableCell>
       <TableCell>{trade.exitPrice == null ? '—' : formatPrice(trade.exitPrice)}</TableCell>
-      <TableCell>{exitLabel(trade)}</TableCell>
       <TableCell className={result == null ? '' : result >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}>{result == null ? '—' : formatMoney(result, trade.quoteCurrency)}</TableCell>
       <TableCell>{trade.status === 'closed' ? '已平仓' : '持仓中'}</TableCell>
       <TableCell>
@@ -229,40 +224,6 @@ function TradeRow({ trade, strategy, zone, onDelete }: { trade: Trade; strategy:
       </TableCell>
     </TableRow>
   )
-}
-
-type ExitKind = 'target' | 'stop'
-
-/**
- * Classifies a closed trade by which planned price the exit reached.
- * A long exit at or beyond the take-profit is 止盈, and at or through the stop is 止损. Shorts mirror that.
- * An exit sitting between the two levels uses the nearer price. Open trades have no exit yet.
- * @param trade - The recorded fill.
- * @returns `target` or `stop`, or null while the position is still open.
- */
-function exitKind(trade: Trade): ExitKind | null {
-  if (trade.exitPrice == null) return null
-  const exit = trade.exitPrice
-  const target = trade.takeProfit
-  const stop = trade.initialStop
-  const hitTarget = target != null && (trade.direction === 'long' ? exit >= target : exit <= target)
-  const hitStop = trade.direction === 'long' ? exit <= stop : exit >= stop
-  if (hitTarget && !hitStop) return 'target'
-  if (hitStop && !hitTarget) return 'stop'
-  if (target == null) return 'stop'
-  return Math.abs(exit - target) <= Math.abs(exit - stop) ? 'target' : 'stop'
-}
-
-/**
- * Renders the exit label. Color repeats the words so the state is still readable without hue.
- * @param trade - The row being shown.
- * @returns A dash while open, otherwise 止盈出场 or 止损出场.
- */
-function exitLabel(trade: Trade) {
-  const kind = exitKind(trade)
-  if (kind == null) return '—'
-  const target = kind === 'target'
-  return <span className={target ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}>{target ? '止盈出场' : '止损出场'}</span>
 }
 
 /**
