@@ -383,7 +383,17 @@ function StrategyDialog({
         <DialogHeader>
           <DialogTitle>{strategy ? '编辑策略' : '新建策略'}</DialogTitle>
         </DialogHeader>
-        <form className="flex min-h-0 flex-1 flex-col gap-4" onSubmit={(event) => void submit(event)}>
+        <form
+          className="flex min-h-0 flex-1 flex-col gap-4"
+          noValidate
+          onSubmit={(event) => void submit(event)}
+          onInput={(event) => {
+            const target = event.target
+            if (target instanceof HTMLInputElement && (target.name === 'entry' || target.name === 'stop')) {
+              clearGroup(event.currentTarget, target.name)
+            }
+          }}
+        >
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
           <Field>
             <FieldLabel htmlFor="s-name">名称</FieldLabel>
@@ -479,9 +489,30 @@ function filled(lines: Line[]): string[] {
 }
 
 function markGroup(form: HTMLFormElement, name: string, ok: boolean, message: string) {
+  const inputs = groupInputs(form, name)
+  for (const input of inputs) input.setCustomValidity('')
+  if (!ok && inputs[0]) inputs[0].setCustomValidity(message)
+}
+
+/**
+ * Drops a group error as soon as the user edits any line in that group.
+ * @param form - Strategy form that owns the inputs
+ * @param name - Shared input name, `entry` or `stop`
+ */
+function clearGroup(form: HTMLFormElement, name: string) {
+  for (const input of groupInputs(form, name)) input.setCustomValidity('')
+}
+
+/**
+ * Collects the text inputs that share one strategy rule name.
+ * @param form - Strategy form that owns the inputs
+ * @param name - Shared input name
+ * @returns Inputs in document order
+ */
+function groupInputs(form: HTMLFormElement, name: string): HTMLInputElement[] {
   const field = form.elements.namedItem(name)
-  const input = field instanceof RadioNodeList ? field[0] : field
-  if (input instanceof HTMLInputElement) input.setCustomValidity(ok ? '' : message)
+  const nodes = field instanceof RadioNodeList ? [...field] : field ? [field] : []
+  return nodes.filter((node): node is HTMLInputElement => node instanceof HTMLInputElement)
 }
 
 /**

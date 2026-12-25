@@ -52,7 +52,8 @@ export function TradeForm({
   const [stopPrice, setStopPrice] = useState(initial ? String(initial.initialStop) : '')
   const [targetRuleChoice, setTargetRuleChoice] = useState(initial?.takeProfitRule ?? '')
   const [stopRuleChoice, setStopRuleChoice] = useState(initial?.stopRule ?? '')
-  const [factNote, setFactNote] = useState(initial?.factNote ?? '')
+  const [entryReason, setEntryReason] = useState(initial?.factNote ?? '')
+  const [exitReason, setExitReason] = useState(initial?.decisionNote ?? '')
   const [localFiles, setLocalFiles] = useState<LocalFile[]>([])
   const localFilesRef = useRef(localFiles)
   localFilesRef.current = localFiles
@@ -134,8 +135,8 @@ export function TradeForm({
       fees: initial?.fees ?? 0,
       slippage: initial?.slippage ?? 0,
       execution: initial?.execution ?? 'as_planned',
-      factNote: factNote.trim(),
-      decisionNote: initial?.decisionNote ?? '',
+      factNote: entryReason.trim(),
+      decisionNote: exitReason.trim(),
       createdAt: initial?.createdAt ?? now,
       updatedAt: now,
     }
@@ -261,14 +262,25 @@ export function TradeForm({
           }}
         />
         <Field>
-          <FieldLabel htmlFor="trade-note">备注</FieldLabel>
+          <FieldLabel htmlFor="entry-reason">入场原因</FieldLabel>
           <Textarea
-            id="trade-note"
-            name="trade-note"
-            value={factNote}
-            placeholder="例如：按计划进场"
+            id="entry-reason"
+            name="entry-reason"
+            value={entryReason}
+            placeholder="例如：三角收敛后回踩入场"
             className="max-h-[10lh] min-h-[3lh] w-full"
-            onChange={(event) => setFactNote(event.target.value)}
+            onChange={(event) => setEntryReason(event.target.value)}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="exit-reason">出场原因</FieldLabel>
+          <Textarea
+            id="exit-reason"
+            name="exit-reason"
+            value={exitReason}
+            placeholder="例如：到达止盈"
+            className="max-h-[10lh] min-h-[3lh] w-full"
+            onChange={(event) => setExitReason(event.target.value)}
           />
         </Field>
       </form>

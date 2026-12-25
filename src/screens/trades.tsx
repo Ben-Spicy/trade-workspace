@@ -4,13 +4,10 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { SearchIcon, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { Label } from '@/components/ui/label'
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, DeskLoading, EmptyCard, PageHead, RecordLink, StatCard } from '@/components/shell'
@@ -24,7 +21,7 @@ type SortKey = 'time' | 'symbol' | 'pnl'
 
 /** Closed and open trades, filterable, with the result computed beside each row. */
 export function TradesPage() {
-  const { ledger, ready, pending, saveTrade, deleteTrade } = useDesk()
+  const { ledger, ready, deleteTrade } = useDesk()
   const [removing, setRemoving] = useState<Trade | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -106,7 +103,6 @@ export function TradesPage() {
               <TableHead>出场状态</TableHead>
               <TableHead><SortButton label="净盈亏" active={sort.key === 'pnl'} dir={sort.dir} onPress={() => toggleSort('pnl')} /></TableHead>
               <TableHead>状态</TableHead>
-              <TableHead>备注</TableHead>
               <TableHead>操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -117,8 +113,6 @@ export function TradesPage() {
                 trade={trade}
                 strategy={ledger.strategies.find((item) => item.id === trade.strategyId)?.name ?? '—'}
                 zone={ledger.settings.timezone}
-                pending={pending}
-                onSaveNote={(next, done) => saveTrade({ ...next, updatedAt: new Date().toISOString() }, undefined, done)}
                 onDelete={() => {
                   setRemoving(trade)
                   setConfirmOpen(true)
@@ -203,7 +197,7 @@ function SortButton({ label, active, dir, onPress }: { label: string; active: bo
   )
 }
 
-function TradeRow({ trade, strategy, zone, pending, onSaveNote, onDelete }: { trade: Trade; strategy: string; zone: string; pending: boolean; onSaveNote: (trade: Trade, done: string) => Promise<void>; onDelete: () => void }) {
+function TradeRow({ trade, strategy, zone, onDelete }: { trade: Trade; strategy: string; zone: string; onDelete: () => void }) {
   const result = netPnl(trade)
   return (
     <TableRow>
@@ -223,9 +217,6 @@ function TradeRow({ trade, strategy, zone, pending, onSaveNote, onDelete }: { tr
       <TableCell className={result == null ? '' : result >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}>{result == null ? '—' : formatMoney(result, trade.quoteCurrency)}</TableCell>
       <TableCell>{trade.status === 'closed' ? '已平仓' : '持仓中'}</TableCell>
       <TableCell>
-        <TradeNote trade={trade} pending={pending} onSave={onSaveNote} />
-      </TableCell>
-      <TableCell>
         <div className="flex justify-start gap-1">
           <Button variant="outline" size="sm" asChild>
             <Link href={`/trades/${trade.id}`}>修改</Link>
@@ -237,90 +228,6 @@ function TradeRow({ trade, strategy, zone, pending, onSaveNote, onDelete }: { tr
         </div>
       </TableCell>
     </TableRow>
-  )
-}
-
-/**
- * Shows that a trade has a remark. The text itself opens in a dialog for editing or removal.
- * @param trade - The row that owns the remark.
- * @param pending - Whether the ledger is already writing.
- * @param onSave - Persists the trade with the new remark.
- */
-function TradeNote({ trade, pending, onSave }: { trade: Trade; pending: boolean; onSave: (trade: Trade, done: string) => Promise<void> }) {
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState(trade.factNote)
-  const [saving, setSaving] = useState(false)
-  const [confirmingClear, setConfirmingClear] = useState(false)
-  const note = trade.factNote.trim()
-  if (!note) return null
-
-  function save(next: string, done: string) {
-    setSaving(true)
-    void onSave({ ...trade, factNote: next }, done).then(() => setOpen(false)).catch(() => undefined).finally(() => setSaving(false))
-  }
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="有备注"
-        onClick={() => {
-          setDraft(trade.factNote)
-          setOpen(true)
-        }}
-      >
-        <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>{trade.symbol} 的备注</DialogTitle>
-          </DialogHeader>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor={`note-${trade.id}`}>备注</Label>
-            <Textarea
-              id={`note-${trade.id}`}
-              value={draft}
-              autoFocus
-              placeholder="例如：按计划进场"
-              className="max-h-[10lh] min-h-[3lh] w-full"
-              onChange={(event) => setDraft(event.target.value)}
-            />
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              disabled={pending || saving}
-              onClick={() => setConfirmingClear(true)}
-            >
-              <Trash2 aria-hidden="true" />
-              删除
-            </Button>
-            <Button
-              type="button"
-              disabled={pending || saving || draft.trim() === note}
-              onClick={() => save(draft.trim(), '已保存备注')}
-            >
-              {saving ? '正在保存…' : '保存'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <ConfirmDialog
-        open={confirmingClear}
-        title="删除这条备注？"
-        body="这条备注会从这笔交易里去掉。"
-        confirmLabel="删除"
-        onResult={(confirmed) => {
-          setConfirmingClear(false)
-          if (confirmed) save('', '已删除备注')
-        }}
-      />
-    </>
   )
 }
 

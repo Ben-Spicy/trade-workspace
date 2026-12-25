@@ -9,7 +9,7 @@ const EXECUTION_BY_LABEL = Object.fromEntries(Object.entries(EXECUTION_LABEL).ma
  * @param strategyName Lookup from strategy id to its current name.
  */
 export function tradesToCsv(trades: Trade[], strategyName: (id: string | null) => string): string {
-  const header = ['编号', '入场时间', '出场时间', '标的', '市场', '方向', '策略', '版本', '周期', '状态', '入场价格', '出场价格', '入场金额', '止盈价格', '数量', '单位', '计价', '初始止损', '手续费', '滑点', '执行情况', '事实', '决策']
+  const header = ['编号', '入场时间', '出场时间', '标的', '市场', '方向', '策略', '版本', '周期', '状态', '入场价格', '出场价格', '入场金额', '止盈价格', '数量', '单位', '计价', '初始止损', '手续费', '滑点', '执行情况', '入场原因', '出场原因']
   const lines = trades.map((trade) => [
     trade.id,
     trade.entryAt,
@@ -104,8 +104,8 @@ export function parseTradeCsv(text: string): CsvTrade[] {
       fees: Number(cell('手续费') || 0),
       slippage: Number(cell('滑点') || 0),
       execution: EXECUTION_BY_LABEL[cell('执行情况')] ?? 'as_planned',
-      factNote: cell('事实'),
-      decisionNote: cell('决策'),
+      factNote: cell('入场原因') || cell('事实'),
+      decisionNote: cell('出场原因') || cell('决策'),
     }
   })
 }

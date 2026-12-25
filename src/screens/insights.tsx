@@ -341,7 +341,19 @@ function InsightDialog({ open, insight, onClose }: { open: boolean; insight?: In
         <DialogHeader>
           <DialogTitle>{insight ? '修改思想感悟' : '新建思想感悟'}</DialogTitle>
         </DialogHeader>
-        <form className="flex min-h-0 flex-1 flex-col gap-4" onSubmit={(event) => void submit(event)}>
+        <form
+          className="flex min-h-0 flex-1 flex-col gap-4"
+          noValidate
+          onSubmit={(event) => void submit(event)}
+          onInput={(event) => {
+            const target = event.target
+            if (target instanceof HTMLInputElement && target.name === 'insight-line') {
+              for (const input of event.currentTarget.querySelectorAll('input[name="insight-line"]')) {
+                if (input instanceof HTMLInputElement) input.setCustomValidity('')
+              }
+            }
+          }}
+        >
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
           <Field>
             <FieldLabel htmlFor="insight-name">名称</FieldLabel>
@@ -471,8 +483,10 @@ function linesFrom(items: string[]): Line[] {
 
 function markFirst(form: HTMLFormElement, name: string, ok: boolean, message: string) {
   const field = form.elements.namedItem(name)
-  const input = field instanceof RadioNodeList ? field[0] : field
-  if (input instanceof HTMLInputElement) input.setCustomValidity(ok ? '' : message)
+  const nodes = field instanceof RadioNodeList ? [...field] : field ? [field] : []
+  const inputs = nodes.filter((node): node is HTMLInputElement => node instanceof HTMLInputElement)
+  for (const input of inputs) input.setCustomValidity('')
+  if (!ok && inputs[0]) inputs[0].setCustomValidity(message)
 }
 
 /**
