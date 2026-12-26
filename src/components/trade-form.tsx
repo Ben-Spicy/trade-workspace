@@ -1,7 +1,18 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { FileText, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core'
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import { FileText, GripVertical, Trash2, Upload } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
@@ -15,12 +26,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { rewardToRisk } from '@/domain/metrics'
 import { parseDecimal } from '@/domain/format'
 import { instantToWall, wallToInstant } from '@/domain/time'
-import type { Attachment, Ledger, StrategyRule, Trade } from '@/domain/types'
+import { attachmentPhase, compareAttachments, type Attachment, type AttachmentPhase, type Ledger, type StrategyRule, type Trade } from '@/domain/types'
 import { syncUserInvalid } from '@/lib/validity'
-import { useDesk } from '@/state/desk'
+import { useDesk, type TradeFileBatch } from '@/state/desk'
 
 const TIMEFRAMES = ['15m', '1H', '4H', '1D'] as const
 const PRICE = String.raw`\d+(\.\d+)?`
+const FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'])
 
 /** Entry form. The side card restates the planned prices and the payoff ratio as the fields change. */
 export function TradeForm({
@@ -30,9 +42,10 @@ export function TradeForm({
 }: {
   ledger: Ledger
   initial?: Trade
-  onSubmit: (trade: Trade, files: File[]) => Promise<void>
+  onSubmit: (trade: Trade, files: TradeFileBatch) => Promise<void>
 }) {
   const zone = ledger.settings.timezone || 'Asia/Shanghai'
+  const draftId = useRef(initial?.id ?? crypto.randomUUID())
   const linkedStrategy = initial?.strategyId && ledger.strategies.some((item) => item.id === initial.strategyId)
     ? initial.strategyId
     : ledger.strategies[0]?.id ?? ''
@@ -54,11 +67,12 @@ export function TradeForm({
   const [stopRuleChoice, setStopRuleChoice] = useState(initial?.stopRule ?? '')
   const [entryReason, setEntryReason] = useState(initial?.factNote ?? '')
   const [exitReason, setExitReason] = useState(initial?.decisionNote ?? '')
-  const [localFiles, setLocalFiles] = useState<LocalFile[]>([])
-  const localFilesRef = useRef(localFiles)
-  localFilesRef.current = localFiles
+  const [entryFiles, setEntryFiles] = useState<LocalFile[]>([])
+  const [exitFiles, setExitFiles] = useState<LocalFile[]>([])
+  const localFilesRef = useRef({ entry: entryFiles, exit: exitFiles })
+  localFilesRef.current = { entry: entryFiles, exit: exitFiles }
   useEffect(() => () => {
-    for (const item of localFilesRef.current) URL.revokeObjectURL(item.url)
+    for (const item of [...localFilesRef.current.entry, ...localFilesRef.current.exit]) URL.revokeObjectURL(item.url)
   }, [])
   const selectedStrategy = ledger.strategies.find((item) => item.id === strategyId)
   const strategyVersions = ledger.versions
@@ -88,6 +102,7 @@ export function TradeForm({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     const amountOk = requirePositive(form, 'entry-amount', '入场金额要大于 0。')
     const entryOk = requirePositive(form, 'entry-price', '入场价格要大于 0。')
     const closed = status === 'closed'
@@ -110,7 +125,7 @@ export function TradeForm({
       ? initial.versionLabel || strategy?.currentVersion || ''
       : strategy?.currentVersion ?? ''
     const trade: Trade = {
-      id: initial?.id ?? crypto.randomUUID(),
+      id: initial?.id ?? draftId.current,
       accountId,
       strategyId,
       versionLabel,
@@ -140,7 +155,14 @@ export function TradeForm({
       createdAt: initial?.createdAt ?? now,
       updatedAt: now,
     }
-    await onSubmit(trade, localFiles.map((item) => item.file))
+    try {
+      await onSubmit(trade, {
+        entry: entryFiles.map(namedFile),
+        exit: exitFiles.map(namedFile),
+      })
+    } catch {
+      // The desk already showed the error. Keep the form filled so the files can be chosen again.
+    }
   }
 
   if (ledger.accounts.length === 0) {
@@ -236,31 +258,6 @@ export function TradeForm({
         </FieldSet>
           </CardContent>
         </Card>
-        <TradeFiles
-          tradeId={initial?.id}
-          localFiles={localFiles}
-          onAdd={(picked, input) => {
-            const oversized = picked.find((file) => file.size > 15 * 1024 * 1024)
-            if (oversized) {
-              input.setCustomValidity(`${oversized.name} 超过 15 MB。`)
-              input.reportValidity()
-              return
-            }
-            input.setCustomValidity('')
-            input.value = ''
-            setLocalFiles((current) => [
-              ...current,
-              ...picked.map((file) => ({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) })),
-            ])
-          }}
-          onRemoveLocal={(id) => {
-            setLocalFiles((current) => {
-              const target = current.find((item) => item.id === id)
-              if (target) URL.revokeObjectURL(target.url)
-              return current.filter((item) => item.id !== id)
-            })
-          }}
-        />
         <Field>
           <FieldLabel htmlFor="entry-reason">入场原因</FieldLabel>
           <Textarea
@@ -272,6 +269,16 @@ export function TradeForm({
             onChange={(event) => setEntryReason(event.target.value)}
           />
         </Field>
+        <TradeFiles
+          tradeId={initial?.id}
+          phase="entry"
+          legend="入场附件"
+          localFiles={entryFiles}
+          onAdd={(picked, input) => takePickedFiles(picked, input, setEntryFiles)}
+          onRenameLocal={(id, name) => renameLocalFile(id, name, setEntryFiles)}
+          onReorderLocal={(ids) => reorderLocalFiles(ids, setEntryFiles)}
+          onRemoveLocal={(id) => dropLocalFile(id, setEntryFiles)}
+        />
         <Field>
           <FieldLabel htmlFor="exit-reason">出场原因</FieldLabel>
           <Textarea
@@ -283,6 +290,16 @@ export function TradeForm({
             onChange={(event) => setExitReason(event.target.value)}
           />
         </Field>
+        <TradeFiles
+          tradeId={initial?.id}
+          phase="exit"
+          legend="出场附件"
+          localFiles={exitFiles}
+          onAdd={(picked, input) => takePickedFiles(picked, input, setExitFiles)}
+          onRenameLocal={(id, name) => renameLocalFile(id, name, setExitFiles)}
+          onReorderLocal={(ids) => reorderLocalFiles(ids, setExitFiles)}
+          onRemoveLocal={(id) => dropLocalFile(id, setExitFiles)}
+        />
       </form>
       <Card className="lg:sticky lg:top-6">
         <CardHeader>
@@ -531,37 +548,190 @@ function syncFromEvent(event: FormEvent<HTMLFormElement>) {
 interface LocalFile {
   id: string
   file: File
+  name: string
   url: string
+}
+
+/**
+ * File sent on save, using the name the user typed when it differs from the original.
+ * @param item - Local file still waiting to upload
+ * @returns The original file, or a copy with the edited name
+ */
+function namedFile(item: LocalFile): File {
+  if (item.name === item.file.name) return item.file
+  return new File([item.file], item.name, { type: item.file.type, lastModified: item.file.lastModified })
+}
+
+/**
+ * Keeps chosen files that are within the 15 MB cap.
+ * @param picked - Files from the picker.
+ * @param input - The file input, cleared after a successful pick.
+ * @param setFiles - Local list for this picker.
+ */
+async function takePickedFiles(picked: File[], input: HTMLInputElement, setFiles: (update: (current: LocalFile[]) => LocalFile[]) => void) {
+  const rejected = picked.find((file) => !acceptedFile(file))
+  const oversized = picked.find((file) => file.size > 15 * 1024 * 1024)
+  if (rejected) {
+    markFileInvalid(input, `${rejected.name} 不是图片或 PDF。`)
+    return
+  }
+  if (oversized) {
+    markFileInvalid(input, `${oversized.name} 超过 15 MB。`)
+    return
+  }
+  const kept: LocalFile[] = []
+  for (const file of picked) {
+    try {
+      // Copy the bytes now. Clearing the picker, or a temp screenshot disappearing later, otherwise leaves a File the browser can no longer read.
+      const copy = await snapshotFile(file)
+      kept.push({ id: crypto.randomUUID(), file: copy, name: copy.name, url: URL.createObjectURL(copy) })
+    } catch {
+      markFileInvalid(input, `${file.name} 已经读不到了，请重新选择。`)
+      for (const item of kept) URL.revokeObjectURL(item.url)
+      return
+    }
+  }
+  input.setCustomValidity('')
+  input.removeAttribute('aria-invalid')
+  input.value = ''
+  setFiles((current) => [...current, ...kept])
+}
+
+/**
+ * Copies a chosen file into memory so a later save does not depend on the original disk handle.
+ * @param file - File from the picker or a drop
+ * @returns A new File with the same name, type, and bytes
+ * @throws When the browser can no longer read the original file
+ */
+async function snapshotFile(file: File): Promise<File> {
+  const bytes = await file.arrayBuffer()
+  return new File([bytes], file.name, { type: file.type || 'application/octet-stream', lastModified: file.lastModified })
+}
+
+/**
+ * Updates the name of one file chosen in this visit.
+ * @param id - Local file id
+ * @param name - Name typed on the tile
+ * @param setFiles - Local list for this picker
+ */
+function renameLocalFile(id: string, name: string, setFiles: (update: (current: LocalFile[]) => LocalFile[]) => void) {
+  const next = name.trim()
+  if (!next) return
+  setFiles((current) => current.map((item) => (item.id === id ? { ...item, name: next } : item)))
+}
+
+/**
+ * Reorders files chosen in this visit to match the tile order.
+ * @param ids - Local file ids in display order
+ * @param setFiles - Local list for this picker
+ */
+function reorderLocalFiles(ids: string[], setFiles: (update: (current: LocalFile[]) => LocalFile[]) => void) {
+  setFiles((current) => {
+    const byId = new Map(current.map((item) => [item.id, item]))
+    return ids.map((id) => byId.get(id)).filter((item): item is LocalFile => item != null)
+  })
+}
+
+/**
+ * Shows a file-picker error and keeps the field marked invalid.
+ * @param input - The file input for this picker.
+ * @param message - How to fix the rejected file.
+ */
+function markFileInvalid(input: HTMLInputElement, message: string) {
+  input.setCustomValidity(message)
+  input.setAttribute('aria-invalid', 'true')
+  input.reportValidity()
+}
+
+/**
+ * Accepts screenshots and PDFs, including files whose MIME type the browser leaves blank.
+ * @param file - A chosen or dropped file.
+ * @returns Whether the trade form can preview it.
+ */
+function acceptedFile(file: File): boolean {
+  if (FILE_TYPES.has(file.type)) return true
+  return /\.(png|jpe?g|webp|gif|pdf)$/i.test(file.name)
+}
+
+/**
+ * Drops one file chosen in this visit and revokes its preview URL.
+ * @param id - Local file id.
+ * @param setFiles - Local list for this picker.
+ */
+function dropLocalFile(id: string, setFiles: (update: (current: LocalFile[]) => LocalFile[]) => void) {
+  setFiles((current) => {
+    const target = current.find((item) => item.id === id)
+    if (target) URL.revokeObjectURL(target.url)
+    return current.filter((item) => item.id !== id)
+  })
 }
 
 /**
  * Attachment picker. Newly chosen files preview at once. Files already stored on the trade can be opened or removed.
  * @param tradeId - The trade being edited, when one exists.
+ * @param phase - Whether this picker is for entry files or exit files.
+ * @param legend - Visible group name.
  * @param localFiles - Files chosen in this visit, not yet written.
  * @param onAdd - Appends files that passed the size check.
+ * @param onRenameLocal - Renames one file chosen in this visit.
+ * @param onReorderLocal - Reorders files chosen in this visit.
  * @param onRemoveLocal - Drops one file chosen in this visit.
  */
 function TradeFiles({
   tradeId,
+  phase,
+  legend,
   localFiles,
   onAdd,
+  onRenameLocal,
+  onReorderLocal,
   onRemoveLocal,
 }: {
   tradeId?: string
+  phase: AttachmentPhase
+  legend: string
   localFiles: LocalFile[]
   onAdd: (files: File[], input: HTMLInputElement) => void
+  onRenameLocal: (id: string, name: string) => void
+  onReorderLocal: (ids: string[]) => void
   onRemoveLocal: (id: string) => void
 }) {
   const desk = useDesk()
-  const saved = desk.ledger.attachments.filter((item) => tradeId != null && item.tradeId === tradeId)
+  const saved = desk.ledger.attachments
+    .filter((item) => tradeId != null && item.tradeId === tradeId && attachmentPhase(item) === phase)
+    .slice()
+    .sort(compareAttachments)
   const savedKey = saved.map((item) => item.id).join('|')
   const [savedUrls, setSavedUrls] = useState<Record<string, string>>({})
   const [preview, setPreview] = useState<{ name: string; url: string; kind: 'image' | 'pdf' } | null>(null)
   const [removing, setRemoving] = useState<Attachment | null>(null)
+  const [dropping, setDropping] = useState(false)
+  const [order, setOrder] = useState<string[] | null>(null)
+  const [status, setStatus] = useState('')
+  const dragDepth = useRef(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const legendId = `trade-files-${phase}-legend`
+  const hintId = `trade-files-${phase}-hint`
+  const inputId = `trade-files-${phase}`
+  const statusId = `trade-files-${phase}-status`
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+
+  function receiveDrop(event: DragEvent<HTMLFieldSetElement>) {
+    event.preventDefault()
+    dragDepth.current = 0
+    setDropping(false)
+    const input = inputRef.current
+    const files = [...(event.dataTransfer?.files ?? [])]
+    if (!input || files.length === 0) return
+    onAdd(files, input)
+  }
   useEffect(() => {
     if (!tradeId) return
     let cancel = false
-    const current = desk.ledger.attachments.filter((item) => item.tradeId === tradeId)
+    const current = desk.ledger.attachments.filter((item) => item.tradeId === tradeId && attachmentPhase(item) === phase)
     void Promise.all(current.map(async (item) => {
       try {
         return { id: item.id, url: await desk.fileUrl(item.id) }
@@ -579,8 +749,8 @@ function TradeFiles({
     return () => {
       cancel = true
     }
-  }, [desk, savedKey, tradeId])
-  const tiles = [
+  }, [desk, phase, savedKey, tradeId])
+  const tiles = orderTiles([
     ...saved.map((item) => ({
       id: item.id,
       name: item.fileName,
@@ -590,62 +760,93 @@ function TradeFiles({
     })),
     ...localFiles.map((item) => ({
       id: item.id,
-      name: item.file.name,
+      name: item.name,
       url: item.url,
-      kind: fileKind(item.file.name, item.file.type),
+      kind: fileKind(item.name, item.file.type),
       stored: null as Attachment | null,
     })),
-  ]
+  ], order)
+  function onDragEnd(event: DragEndEvent) {
+    const overId = event.over?.id
+    if (!overId || event.active.id === overId) return
+    const ids = tiles.map((tile) => tile.id)
+    const from = ids.indexOf(String(event.active.id))
+    const to = ids.indexOf(String(overId))
+    if (from < 0 || to < 0) return
+    const next = arrayMove(ids, from, to)
+    setOrder(next)
+    const savedIds = next.filter((id) => saved.some((item) => item.id === id))
+    const localIds = next.filter((id) => localFiles.some((item) => item.id === id))
+    if (localIds.length > 0) onReorderLocal(localIds)
+    if (savedIds.length > 1) void desk.saveAttachmentOrder(savedIds).then(() => setOrder(null)).catch(() => setOrder(null))
+    else setOrder(null)
+    const moved = tiles[from]
+    if (moved) setStatus(`「${moved.name}」已移到第 ${to + 1} 位，共 ${next.length} 个`)
+  }
   return (
-    <FieldSet>
-      <FieldLegend id="trade-files-legend">附件</FieldLegend>
+    <FieldSet
+      data-drop={dropping ? 'over' : undefined}
+      className="rounded-xl border border-dashed border-input px-3 py-3 data-[drop=over]:border-ring data-[drop=over]:bg-muted/50"
+      onDragEnter={(event) => {
+        if (![...event.dataTransfer.types].includes('Files')) return
+        event.preventDefault()
+        dragDepth.current += 1
+        setDropping(true)
+      }}
+      onDragOver={(event) => {
+        if ([...event.dataTransfer.types].includes('Files')) event.preventDefault()
+      }}
+      onDragLeave={() => {
+        dragDepth.current -= 1
+        if (dragDepth.current <= 0) {
+          dragDepth.current = 0
+          setDropping(false)
+        }
+      }}
+      onDrop={receiveDrop}
+    >
+      <FieldLegend id={legendId}>{legend}</FieldLegend>
       <Input
-        id="files"
-        name="files"
+        ref={inputRef}
+        id={inputId}
+        name={inputId}
         type="file"
-        aria-labelledby="trade-files-legend"
+        aria-labelledby={legendId}
+        aria-describedby={hintId}
         accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
         multiple
         onChange={(event) => onAdd([...(event.target.files ?? [])], event.target)}
       />
+      <p id={hintId} className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Upload aria-hidden="true" />
+        {dropping ? '松开即可添加' : '也可以把图片或 PDF 拖到这里。'}
+      </p>
+      <p id={statusId} role="status" className="sr-only">{status}</p>
       {tiles.length === 0 ? null : (
-        <ul className="flex flex-wrap gap-3">
-          {tiles.map((tile) => (
-            <li key={tile.id} className="flex w-28 flex-col gap-1">
-              <button
-                type="button"
-                className="flex aspect-square items-center justify-center overflow-hidden rounded-lg ring-1 ring-foreground/10 disabled:opacity-50"
-                aria-label={`预览 ${tile.name}`}
-                disabled={!tile.url}
-                onClick={() => setPreview({ name: tile.name, url: tile.url, kind: tile.kind })}
-              >
-                {tile.kind === 'image' && tile.url ? (
-                  <img src={tile.url} alt="" className="size-full object-cover" />
-                ) : (
-                  <span className="flex flex-col items-center gap-1 px-2 text-center text-xs text-muted-foreground">
-                    <FileText aria-hidden="true" />
-                    {tile.kind === 'pdf' ? 'PDF' : '图片'}
-                  </span>
-                )}
-              </button>
-              <span className="truncate text-xs" title={tile.name}>{tile.name}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                disabled={desk.pending}
-                onClick={() => {
-                  if (tile.stored) setRemoving(tile.stored)
-                  else onRemoveLocal(tile.id)
-                }}
-              >
-                <Trash2 aria-hidden="true" />
-                删除
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+          <SortableContext items={tiles.map((tile) => tile.id)} strategy={rectSortingStrategy}>
+            <ul className="flex flex-wrap gap-3">
+              {tiles.map((tile) => (
+                <SortableFile
+                  key={tile.id}
+                  tile={tile}
+                  pending={desk.pending}
+                  onPreview={() => setPreview({ name: tile.name, url: tile.url, kind: tile.kind })}
+                  liveRename={!tile.stored}
+                  onRename={(name) => {
+                    if (tile.stored) {
+                      if (name !== tile.stored.fileName) void desk.renameAttachment(tile.stored.id, name)
+                    } else onRenameLocal(tile.id, name)
+                  }}
+                  onRemove={() => {
+                    if (tile.stored) setRemoving(tile.stored)
+                    else onRemoveLocal(tile.id)
+                  }}
+                />
+              ))}
+            </ul>
+          </SortableContext>
+        </DndContext>
       )}
       {preview ? (
         <Dialog open onOpenChange={(open) => { if (!open) setPreview(null) }}>
@@ -674,6 +875,129 @@ function TradeFiles({
       />
     </FieldSet>
   )
+}
+
+interface FileTile {
+  id: string
+  name: string
+  url: string
+  kind: 'image' | 'pdf'
+  stored: Attachment | null
+}
+
+/**
+ * One attachment tile. The grip starts a reorder. The name field can be edited in place.
+ */
+function SortableFile({
+  tile,
+  pending,
+  liveRename,
+  onPreview,
+  onRename,
+  onRemove,
+}: {
+  tile: FileTile
+  pending: boolean
+  liveRename: boolean
+  onPreview: () => void
+  onRename: (name: string) => void
+  onRemove: () => void
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: tile.id })
+  const [draft, setDraft] = useState(tile.name)
+  useEffect(() => {
+    setDraft(tile.name)
+  }, [tile.name])
+  function commitName() {
+    const next = draft.trim()
+    if (!next) {
+      setDraft(tile.name)
+      return
+    }
+    if (next !== tile.name) onRename(next)
+    else setDraft(tile.name)
+  }
+  function onNameKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    if (event.nativeEvent.isComposing) return
+    event.currentTarget.blur()
+  }
+  return (
+    <li
+      ref={setNodeRef}
+      className="flex w-32 flex-col gap-1"
+      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.7 : undefined }}
+    >
+      <div className="relative">
+        <button
+          type="button"
+          className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg ring-1 ring-foreground/10 disabled:opacity-50"
+          aria-label={`预览 ${tile.name}`}
+          disabled={!tile.url}
+          onClick={onPreview}
+        >
+          {tile.kind === 'image' && tile.url ? (
+            <img src={tile.url} alt="" className="size-full object-cover" />
+          ) : (
+            <span className="flex flex-col items-center gap-1 px-2 text-center text-xs text-muted-foreground">
+              <FileText aria-hidden="true" />
+              {tile.kind === 'pdf' ? 'PDF' : '图片'}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          className="absolute top-1 left-1 inline-flex size-7 cursor-grab items-center justify-center rounded-md bg-background/90 text-foreground shadow-sm touch-none select-none active:cursor-grabbing"
+          aria-label={`拖动 ${tile.name}`}
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical aria-hidden="true" />
+        </button>
+      </div>
+      <Input
+        value={draft}
+        aria-label={`文件名 ${tile.name}`}
+        className="h-7 px-1.5 text-xs"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(event) => {
+          const next = event.target.value
+          setDraft(next)
+          if (liveRename && next.trim()) onRename(next.trim())
+        }}
+        onBlur={commitName}
+        onKeyDown={onNameKey}
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+        disabled={pending}
+        onClick={onRemove}
+      >
+        <Trash2 aria-hidden="true" />
+        删除
+      </Button>
+    </li>
+  )
+}
+
+/**
+ * Keeps tiles in a drag order when one is in progress, and appends files added afterwards.
+ * @param tiles - Saved files followed by files chosen in this visit
+ * @param order - Tile ids after the latest drag, if any
+ * @returns Tiles in display order
+ */
+function orderTiles(tiles: FileTile[], order: string[] | null): FileTile[] {
+  if (!order) return tiles
+  const byId = new Map(tiles.map((tile) => [tile.id, tile]))
+  const ranked = order.map((id) => byId.get(id)).filter((tile): tile is FileTile => tile != null)
+  const seen = new Set(ranked.map((tile) => tile.id))
+  return [...ranked, ...tiles.filter((tile) => !seen.has(tile.id))]
 }
 
 /**

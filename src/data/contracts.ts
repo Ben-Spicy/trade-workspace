@@ -1,6 +1,7 @@
 import type {
   Account,
   Attachment,
+  AttachmentPhase,
   DisciplineRule,
   Insight,
   Ledger,
@@ -20,6 +21,7 @@ export interface CloudConfig {
 export interface FileLink {
   tradeId?: string | null
   strategyId?: string | null
+  phase?: AttachmentPhase
 }
 
 /** Persistence for the personal ledger. Local, Supabase, and the Next API share this surface. */
@@ -44,6 +46,8 @@ export interface LedgerStore {
   saveStrategyOrder(ids: string[]): Promise<void>
   saveInsightOrder(ids: string[]): Promise<void>
   addFiles(files: File[], link: FileLink): Promise<Attachment[]>
+  renameAttachment(id: string, fileName: string): Promise<void>
+  saveAttachmentOrder(ids: string[]): Promise<void>
   deleteAttachment(attachment: Attachment): Promise<void>
   fileUrl(attachment: Attachment): Promise<string | null>
   replaceAll(ledger: Ledger, files?: Map<string, Blob>): Promise<void>

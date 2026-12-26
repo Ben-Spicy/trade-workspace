@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { TradeForm } from '@/components/trade-form'
 import { ConfirmDialog, DeskLoading, EmptyCard, PageHead } from '@/components/shell'
 import type { Trade } from '@/domain/types'
-import { useDesk } from '@/state/desk'
+import { useDesk, type TradeFileBatch } from '@/state/desk'
 
 /** Create or edit one fill. The preview is part of the form, not a separate calculator. */
 export function RecordPage() {
@@ -54,7 +54,7 @@ export function RecordPage() {
       <TradeForm
         ledger={desk.ledger}
         initial={initial}
-        onSubmit={async (trade: Trade, files: File[]) => {
+        onSubmit={async (trade: Trade, files: TradeFileBatch) => {
           await desk.saveTrade(trade, files)
           router.push('/trades')
         }}

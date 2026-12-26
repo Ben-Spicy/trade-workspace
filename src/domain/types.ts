@@ -106,6 +106,9 @@ export interface Review {
   updatedAt: string
 }
 
+/** Whether a trade file belongs to the entry or the exit. Strategy files stay `entry`. */
+export type AttachmentPhase = 'entry' | 'exit'
+
 export interface Attachment {
   id: string
   tradeId: string | null
@@ -115,6 +118,31 @@ export interface Attachment {
   mimeType: string
   sizeBytes: number
   createdAt: string
+  /** Missing on rows saved before entry and exit files were split. Those rows count as entry files. */
+  phase: AttachmentPhase
+  /** Display order among files on the same trade or strategy. Missing rows sort as 0, then by createdAt. */
+  sortOrder: number
+}
+
+/**
+ * Display order for stored files: explicit sort, then the time they were added.
+ * @param left - First file
+ * @param right - Second file
+ * @returns Negative when left should appear first
+ */
+export function compareAttachments(left: Attachment, right: Attachment): number {
+  return (left.sortOrder ?? 0) - (right.sortOrder ?? 0) || left.createdAt.localeCompare(right.createdAt)
+}
+
+/**
+ * Entry vs exit for a stored file. Rows written before the split count as entry files.
+ * @param attachment - Stored file, which may still lack a phase
+ * @returns `exit` when the row or its storage path says so, otherwise `entry`
+ */
+export function attachmentPhase(attachment: Pick<Attachment, 'storagePath'> & { phase?: AttachmentPhase | null }): AttachmentPhase {
+  if (attachment.phase === 'exit') return 'exit'
+  if (attachment.phase === 'entry') return 'entry'
+  return attachment.storagePath.startsWith('exit/') ? 'exit' : 'entry'
 }
 
 export interface DisciplineRule {

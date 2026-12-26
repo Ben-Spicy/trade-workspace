@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { SearchIcon, Trash2 } from 'lucide-react'
+import { SearchIcon, SquarePen, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination'
@@ -214,7 +214,10 @@ function TradeRow({ trade, strategy, zone, onDelete }: { trade: Trade; strategy:
       <TableCell>
         <div className="flex justify-start gap-1">
           <Button variant="outline" size="sm" asChild>
-            <Link href={`/trades/${trade.id}`}>修改</Link>
+            <Link href={`/trades/${trade.id}`}>
+              <SquarePen aria-hidden="true" />
+              修改
+            </Link>
           </Button>
           <Button type="button" variant="outline" size="sm" className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
             <Trash2 aria-hidden="true" />

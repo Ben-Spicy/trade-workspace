@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { toast } from 'sonner'
 import { buildSampleLedger } from '@/domain/sample'
 import type { Account, DisciplineRule, Insight, Ledger, ResearchNote, Review, Settings, Strategy, StrategyVersion, Trade } from '@/domain/types'
+import { applyAttachmentOrder, writeAttachmentOrder } from '@/data/attachment-order'
 import { createApiStore, isEnvProject } from '@/data/api-store'
 import {
   createCloudStore,
@@ -34,7 +35,7 @@ interface DeskApi {
   saveVersion: (version: StrategyVersion) => Promise<void>
   saveNote: (note: ResearchNote) => Promise<void>
   deleteNote: (id: string) => Promise<void>
-  saveTrade: (trade: Trade, files?: File[], done?: string) => Promise<void>
+  saveTrade: (trade: Trade, files?: TradeFileBatch, done?: string) => Promise<void>
   saveTrades: (trades: Trade[]) => Promise<void>
   deleteTrade: (id: string) => Promise<void>
   saveReview: (review: Review) => Promise<void>
@@ -44,8 +45,16 @@ interface DeskApi {
   deleteInsight: (id: string) => Promise<void>
   saveStrategyOrder: (ids: string[]) => Promise<void>
   saveInsightOrder: (ids: string[]) => Promise<void>
+  renameAttachment: (id: string, fileName: string) => Promise<void>
+  saveAttachmentOrder: (ids: string[]) => Promise<void>
   deleteAttachment: (id: string) => Promise<void>
   fileUrl: (id: string) => Promise<string | null>
+}
+
+/** Files chosen on the trade form, split by entry and exit. */
+export interface TradeFileBatch {
+  entry: File[]
+  exit: File[]
 }
 
 const DeskContext = createContext<DeskApi | null>(null)
@@ -76,7 +85,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(false)
 
   const reload = async (store: LedgerStore) => {
-    setLedger(await store.load())
+    setLedger(withAttachmentOrder(await store.load()))
   }
 
   useEffect(() => {
@@ -87,7 +96,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       storeRef.current = local
       void local.load().then((book) => {
         if (cancel) return
-        setLedger(book)
+        setLedger(withAttachmentOrder(book))
         setSource('local')
         setNotice('账本目前在这台浏览器里。')
         setReady(true)
@@ -100,7 +109,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     void cloud.load().then((book) => {
       if (cancel) return
       storeRef.current = cloud
-      setLedger(book)
+      setLedger(withAttachmentOrder(book))
       setSource('supabase')
       setNotice(null)
       setReady(true)
@@ -110,7 +119,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       const detail = error instanceof Error ? error.message : '连接失败'
       void local.load().then((book) => {
         if (cancel) return
-        setLedger(book)
+        setLedger(withAttachmentOrder(book))
         setSource('local')
         setNotice(`Supabase 暂时连不上（${detail}）。这台浏览器上的账本仍可使用。`)
         setReady(true)
@@ -147,7 +156,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         const book = await cloud.load()
         writeCloudConfig(config)
         storeRef.current = cloud
-        setLedger(book)
+        setLedger(withAttachmentOrder(book))
         setSource('supabase')
         setNotice(null)
         toast.success('已连上 Supabase')
@@ -156,7 +165,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         writeCloudConfig(null)
         const local = createLocalStore()
         storeRef.current = local
-        setLedger(await local.load())
+        setLedger(withAttachmentOrder(await local.load()))
         setSource('local')
         setNotice('已改回这台浏览器上的账本。')
       },
@@ -176,7 +185,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       deleteNote: (id) => run(() => storeRef.current.deleteNote(id)),
       saveTrade: (trade, files, done = '交易已记入') => run(async () => {
         await storeRef.current.saveTrade(trade)
-        if (files && files.length > 0) await storeRef.current.addFiles(files, { tradeId: trade.id })
+        if (files?.entry.length) await storeRef.current.addFiles(files.entry, { tradeId: trade.id, phase: 'entry' })
+        if (files?.exit.length) await storeRef.current.addFiles(files.exit, { tradeId: trade.id, phase: 'exit' })
       }, done),
       saveTrades: (trades) => run(async () => {
         for (const trade of trades) await storeRef.current.saveTrade(trade)
@@ -189,6 +199,11 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       deleteInsight: (id) => run(() => storeRef.current.deleteInsight(id), '已删除'),
       saveStrategyOrder: (ids) => run(() => storeRef.current.saveStrategyOrder(ids)),
       saveInsightOrder: (ids) => run(() => storeRef.current.saveInsightOrder(ids)),
+      renameAttachment: (id, fileName) => run(() => storeRef.current.renameAttachment(id, fileName)),
+      saveAttachmentOrder: (ids) => run(async () => {
+        writeAttachmentOrder(ids)
+        await storeRef.current.saveAttachmentOrder(ids)
+      }),
       deleteAttachment: (id) => run(async () => {
         const file = storeRef.current && ledger.attachments.find((item) => item.id === id)
         if (!file) return
@@ -203,4 +218,13 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   }, [ledger, notice, pending, ready, source])
 
   return <DeskContext.Provider value={api}>{children}</DeskContext.Provider>
+}
+
+/**
+ * Fills attachment order kept in this browser when the live table has no sort column yet.
+ * @param ledger - Book just loaded from the store
+ * @returns The same book with attachment sortOrder applied
+ */
+function withAttachmentOrder(ledger: Ledger): Ledger {
+  return { ...ledger, attachments: applyAttachmentOrder(ledger.attachments) }
 }

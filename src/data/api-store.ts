@@ -40,11 +40,21 @@ export function createApiStore(): LedgerStore {
     saveInsightOrder: (ids) => send('/api/order', 'PUT', { kind: 'insights', ids }),
     addFiles: async (files, link) => {
       const form = new FormData()
-      for (const file of files) form.append('files', file)
+      for (const file of files) {
+        await assertReadable(file)
+        form.append('files', file)
+      }
       if (link.tradeId) form.append('tradeId', link.tradeId)
       if (link.strategyId) form.append('strategyId', link.strategyId)
+      form.append('phase', link.phase === 'exit' ? 'exit' : 'entry')
       return request<Attachment[]>('/api/attachments', { method: 'POST', body: form })
     },
+    renameAttachment: (id, fileName) => request(`/api/attachments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fileName }),
+      headers: { 'content-type': 'application/json' },
+    }).then(() => undefined),
+    saveAttachmentOrder: (ids) => send('/api/order', 'PUT', { kind: 'attachments', ids }),
     deleteAttachment: (attachment) => send(`/api/attachments/${attachment.id}`, 'DELETE'),
     fileUrl: async (attachment) => {
       const body = await request<{ url: string | null }>(`/api/attachments/${attachment.id}`)
@@ -63,7 +73,7 @@ export function isEnvProject(config: { url: string; key: string }): boolean {
   return config.url === process.env.NEXT_PUBLIC_SUPABASE_URL && config.key === process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 }
 
-async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Account | Settings | Strategy | StrategyVersion | ResearchNote | Trade | Review | DisciplineRule | Insight | Ledger | { kind: 'strategies' | 'insights'; ids: string[] }): Promise<void> {
+async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Account | Settings | Strategy | StrategyVersion | ResearchNote | Trade | Review | DisciplineRule | Insight | Ledger | { kind: 'strategies' | 'insights' | 'attachments'; ids: string[] }): Promise<void> {
   await request(path, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -79,7 +89,13 @@ async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Acco
  * @throws When the response is not ok
  */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init)
+  let response: Response
+  try {
+    response = await fetch(path, init)
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('网络中断，请再试一次。')
+    throw error
+  }
   if (response.status === 204) return undefined as T
   const payload: unknown = await response.json().catch(() => null)
   if (!response.ok) {
@@ -89,4 +105,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(message)
   }
   return payload as T
+}
+
+/**
+ * Fails before upload when the browser can no longer read a chosen file.
+ * @param file - File held on the trade form
+ * @throws When the file bytes are gone
+ */
+async function assertReadable(file: File): Promise<void> {
+  try {
+    await file.slice(0, 1).arrayBuffer()
+  } catch {
+    throw new Error(`「${file.name}」已经读不到了，请删掉后重新选择。`)
+  }
 }

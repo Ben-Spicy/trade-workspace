@@ -1,5 +1,5 @@
 import { normalizeInsight } from '@/domain/insight'
-import type { Attachment, Ledger } from '@/domain/types'
+import { attachmentPhase, compareAttachments, type Attachment, type Ledger } from '@/domain/types'
 import { EMPTY_SETTINGS } from '@/domain/types'
 import type { CloudConfig, LedgerStore } from '@/data/contracts'
 
@@ -118,6 +118,13 @@ export function createLocalStore(): LedgerStore {
     })),
     addFiles: async (files, link) => {
       const created: Attachment[] = []
+      const phase = link.phase === 'exit' ? 'exit' : 'entry'
+      const current = readLocal().attachments.filter((file) => {
+        const sameTrade = (link.tradeId ?? null) === file.tradeId
+        const sameStrategy = (link.strategyId ?? null) === file.strategyId
+        return sameTrade && sameStrategy && attachmentPhase(file) === phase
+      })
+      let nextOrder = current.length === 0 ? 0 : Math.max(...current.map((file) => file.sortOrder ?? 0), current.length - 1) + 1
       for (const file of files) {
         const attachment: Attachment = {
           id: crypto.randomUUID(),
@@ -128,13 +135,31 @@ export function createLocalStore(): LedgerStore {
           mimeType: file.type,
           sizeBytes: file.size,
           createdAt: new Date().toISOString(),
+          phase,
+          sortOrder: nextOrder,
         }
+        nextOrder += 1
         await putBlob(attachment.storagePath, file)
         created.push(attachment)
       }
       updateLocal((ledger) => ({ ...ledger, attachments: [...ledger.attachments, ...created] }))
       return created
     },
+    renameAttachment: async (id, fileName) => {
+      const next = fileName.trim()
+      if (!next) throw new Error('文件名不能为空')
+      updateLocal((ledger) => ({
+        ...ledger,
+        attachments: ledger.attachments.map((file) => (file.id === id ? { ...file, fileName: next } : file)),
+      }))
+    },
+    saveAttachmentOrder: async (ids) => updateLocal((ledger) => ({
+      ...ledger,
+      attachments: ledger.attachments.map((file) => {
+        const index = ids.indexOf(file.id)
+        return index === -1 ? file : { ...file, sortOrder: index }
+      }),
+    })),
     deleteAttachment: async (attachment) => {
       await removeBlob(attachment.storagePath)
       updateLocal((ledger) => ({ ...ledger, attachments: ledger.attachments.filter((file) => file.id !== attachment.id) }))
@@ -158,6 +183,7 @@ function readLocal(): Ledger {
       ...parsed,
       settings: { ...EMPTY_SETTINGS, ...parsed.settings },
       insights: (parsed.insights ?? []).map(normalizeInsight),
+      attachments: (parsed.attachments ?? []).map((file) => ({ ...file, phase: attachmentPhase(file), sortOrder: file.sortOrder ?? 0 })).sort(compareAttachments),
     }
   } catch {
     return emptyLedger()

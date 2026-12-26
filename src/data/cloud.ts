@@ -13,7 +13,7 @@ import type {
   Trade,
 } from '@/domain/types'
 import { clampImportance } from '@/domain/insight'
-import { EMPTY_SETTINGS } from '@/domain/types'
+import { attachmentPhase, compareAttachments, EMPTY_SETTINGS } from '@/domain/types'
 import type { CloudConfig, FileLink, LedgerStore } from '@/data/contracts'
 
 let cloudClient: { url: string; key: string; client: SupabaseClient } | null = null
@@ -60,6 +60,8 @@ export function createCloudStore(config: CloudConfig): LedgerStore {
     saveStrategyOrder: (ids) => saveCardOrder(supabase, 'strategies', ids),
     saveInsightOrder: (ids) => saveCardOrder(supabase, 'insights', ids),
     addFiles: (files, link) => uploadFiles(supabase, files, link),
+    renameAttachment: (id, fileName) => renameAttachment(supabase, id, fileName),
+    saveAttachmentOrder: (ids) => saveAttachmentOrder(supabase, ids),
     deleteAttachment: (attachment) => removeAttachment(supabase, attachment.id),
     fileUrl: (attachment) => signedFileUrl(supabase, attachment.id),
     replaceAll: (ledger) => replaceLedger(supabase, ledger),
@@ -95,7 +97,7 @@ export async function loadLedger(supabase: SupabaseClient): Promise<Ledger> {
     notes: (notes.data ?? []).map(noteFromRow),
     trades: (trades.data ?? []).map(tradeFromRow),
     reviews: (reviews.data ?? []).map(reviewFromRow),
-    attachments: (attachments.data ?? []).map(attachmentFromRow),
+    attachments: (attachments.data ?? []).map(attachmentFromRow).sort(compareAttachments),
     rules: (rules.data ?? []).map(ruleFromRow),
     insights: insights.error ? [] : (insights.data ?? []).map(insightFromRow),
   }
@@ -249,8 +251,12 @@ export async function saveCardOrder(supabase: SupabaseClient, table: 'strategies
  */
 export async function uploadFiles(supabase: SupabaseClient, files: File[], link: FileLink): Promise<Attachment[]> {
   const created: Attachment[] = []
+  const phase = link.phase === 'exit' ? 'exit' : 'entry'
+  let nextOrder = await nextAttachmentOrder(supabase, link, phase)
   for (const file of files) {
-    const path = `${crypto.randomUUID()}-${file.name.replace(/[^\w.\-]+/g, '_')}`
+    const base = `${crypto.randomUUID()}-${file.name.replace(/[^\w.\-]+/g, '_')}`
+    // Exit files keep an `exit/` prefix so they stay distinguishable if the phase column is not on the live table yet.
+    const path = phase === 'exit' ? `exit/${base}` : base
     const uploaded = await supabase.storage.from('trade-files').upload(path, file, { contentType: file.type })
     if (uploaded.error) throw new Error(uploaded.error.message)
     const attachment: Attachment = {
@@ -262,12 +268,70 @@ export async function uploadFiles(supabase: SupabaseClient, files: File[], link:
       mimeType: file.type,
       sizeBytes: file.size,
       createdAt: new Date().toISOString(),
+      phase,
+      sortOrder: nextOrder,
     }
-    const { error } = await supabase.from('attachments').insert(attachmentToRow(attachment))
-    if (error) throw new Error(error.message)
+    nextOrder += 1
+    await insertAttachment(supabase, attachment)
     created.push(attachment)
   }
   return created
+}
+
+/**
+ * Next display index for a new file on this trade or strategy.
+ * @param supabase - Project client
+ * @param link - Trade or strategy the file belongs to
+ * @param phase - Entry or exit group
+ * @returns One past the current highest sort, or the current file count
+ */
+async function nextAttachmentOrder(supabase: SupabaseClient, link: FileLink, phase: 'entry' | 'exit'): Promise<number> {
+  let query = supabase.from('attachments').select('id, created_at, sort_order, storage_path, phase')
+  if (link.tradeId) query = query.eq('trade_id', link.tradeId)
+  else if (link.strategyId) query = query.eq('strategy_id', link.strategyId)
+  const { data, error } = await query
+  if (error) {
+    const fallback = supabase.from('attachments').select('id')
+    const counted = link.tradeId
+      ? await fallback.eq('trade_id', link.tradeId)
+      : link.strategyId
+        ? await fallback.eq('strategy_id', link.strategyId)
+        : await fallback
+    return counted.data?.length ?? 0
+  }
+  const rows = (data ?? []).map(attachmentFromRow).filter((item) => attachmentPhase(item) === phase)
+  if (rows.length === 0) return 0
+  return Math.max(...rows.map((item) => item.sortOrder ?? 0), rows.length - 1) + 1
+}
+
+/**
+ * Renames one stored file. The bytes stay where they are.
+ * @param supabase - Project client
+ * @param id - Attachment id
+ * @param fileName - Name shown in the trade form
+ * @throws When the name is empty or the update is rejected
+ */
+export async function renameAttachment(supabase: SupabaseClient, id: string, fileName: string): Promise<void> {
+  const next = fileName.trim()
+  if (!next) throw new Error('文件名不能为空')
+  const { error } = await supabase.from('attachments').update({ file_name: next }).eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/**
+ * Writes display order for the given files.
+ * When the live table has no sort_order column yet, the caller keeps the order in this browser.
+ * @param supabase - Project client
+ * @param ids - Attachment ids in display order
+ * @throws When an update is rejected for a reason other than the missing column
+ */
+export async function saveAttachmentOrder(supabase: SupabaseClient, ids: string[]): Promise<void> {
+  for (const [index, id] of ids.entries()) {
+    const { error } = await supabase.from('attachments').update({ sort_order: index }).eq('id', id)
+    if (!error) continue
+    if (missingSortColumn(error.message)) return
+    throw new Error(error.message)
+  }
 }
 
 /**
@@ -324,7 +388,7 @@ export async function replaceLedger(supabase: SupabaseClient, ledger: Ledger): P
   await insertInsightRows(supabase, ledger.insights)
   await insertRows(supabase, 'trades', ledger.trades.map(tradeToRow))
   await insertRows(supabase, 'reviews', ledger.reviews.map(reviewToRow))
-  await insertRows(supabase, 'attachments', ledger.attachments.map(attachmentToRow))
+  await insertAttachmentRows(supabase, ledger.attachments)
   await saveSettings(supabase, ledger.settings)
 }
 
@@ -548,20 +612,26 @@ function reviewToRow(review: Review): Record<string, unknown> {
 }
 
 function attachmentFromRow(row: Record<string, unknown>): Attachment {
+  const storagePath = String(row.storage_path)
   return {
     id: String(row.id),
     tradeId: row.trade_id ? String(row.trade_id) : null,
     strategyId: row.strategy_id ? String(row.strategy_id) : null,
-    storagePath: String(row.storage_path),
+    storagePath,
     fileName: String(row.file_name),
     mimeType: String(row.mime_type ?? ''),
     sizeBytes: num(row.size_bytes),
     createdAt: String(row.created_at),
+    phase: attachmentPhase({
+      storagePath,
+      phase: row.phase === 'exit' || row.phase === 'entry' ? row.phase : null,
+    }),
+    sortOrder: num(row.sort_order),
   }
 }
 
-function attachmentToRow(attachment: Attachment): Record<string, unknown> {
-  return {
+function attachmentToRow(attachment: Attachment, withPhase: boolean, withSort = attachmentSortColumn !== false): Record<string, unknown> {
+  const row: Record<string, unknown> = {
     id: attachment.id,
     trade_id: attachment.tradeId,
     strategy_id: attachment.strategyId,
@@ -571,6 +641,62 @@ function attachmentToRow(attachment: Attachment): Record<string, unknown> {
     size_bytes: attachment.sizeBytes,
     created_at: attachment.createdAt,
   }
+  if (withPhase) row.phase = attachmentPhase(attachment)
+  if (withSort) row.sort_order = attachment.sortOrder ?? 0
+  return row
+}
+
+/** Whether the live attachments table already has a phase column. */
+let attachmentPhaseColumn: boolean | null = null
+/** Whether the live attachments table already has a sort_order column. */
+let attachmentSortColumn: boolean | null = null
+
+/**
+ * Inserts one attachment, omitting phase when the live table does not have that column yet.
+ * @param supabase - Project client
+ * @param attachment - File row to insert
+ * @throws When the insert is rejected
+ */
+async function insertAttachment(supabase: SupabaseClient, attachment: Attachment): Promise<void> {
+  const withPhase = attachmentPhaseColumn !== false
+  const withSort = attachmentSortColumn !== false
+  const { error } = await supabase.from('attachments').insert(attachmentToRow(attachment, withPhase, withSort))
+  if (!error) {
+    if (withPhase) attachmentPhaseColumn = true
+    if (withSort) attachmentSortColumn = true
+    return
+  }
+  if (withSort && missingSortColumn(error.message)) {
+    attachmentSortColumn = false
+    await insertAttachment(supabase, attachment)
+    return
+  }
+  if (withPhase && missingPhaseColumn(error.message)) {
+    attachmentPhaseColumn = false
+    await insertAttachment(supabase, attachment)
+    return
+  }
+  throw new Error(error.message)
+}
+
+/**
+ * Inserts attachments, packing phase into the storage path when the column is absent.
+ * @param supabase - Project client
+ * @param attachments - Files to insert
+ * @throws When the insert is rejected
+ */
+async function insertAttachmentRows(supabase: SupabaseClient, attachments: Attachment[]): Promise<void> {
+  if (attachments.length === 0) return
+  for (const attachment of attachments) await insertAttachment(supabase, attachment)
+}
+
+/** @param message - PostgREST error text */
+function missingSortColumn(message: string): boolean {
+  return message.includes('sort_order') && (message.includes('does not exist') || message.includes('Could not find') || message.includes('schema cache'))
+}
+
+function missingPhaseColumn(message: string): boolean {
+  return message.includes('phase') && (message.includes('does not exist') || message.includes('Could not find') || message.includes('schema cache'))
 }
 
 function ruleFromRow(row: Record<string, unknown>): DisciplineRule {
